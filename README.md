@@ -61,4 +61,5 @@ Secrets de GitHub (o `.env` local, ver `.env.example`):
 - `scan.mjs`: recorre los activos, deduplica, envía y guarda `state.json`.
 - `data-sources.mjs`: Kraken y Twelve Data. La semana cripto se arma de lunes a domingo UTC, igual que TradingView.
 - `market-calendar.mjs` y `us-sessions.json`: sesiones NYSE 2020–2030 con feriados y cierres anticipados. Se regeneran con `scripts/generate-calendar.py`.
-- `tradingview/hybrid-v9.pine`: indicador para el gráfico.
+- `tradingview/alertbot.pine`: indicador de TradingView basado en el v4 y alineado con el bot. Panel con histograma de momentum, squeeze y divergencias de momentum ("Div" en la vela en que se confirman). Sobre el precio: eventos RSI con las mismas reglas que Telegram (▲ 30, ▼ 70, ● 20/80, ★ con divergencia RSI), EMA50 y EMA200 (verde si sube, roja si baja). Tabla con RSI del marco y semanal, distancia a la EMA200, estado del momentum y la frase de tendencia. Opción "Solo eventos con ★" para marcos chicos.
+- `tradingview/sqzmom-rsi-v4.pine`: el script simple original, como referencia.
