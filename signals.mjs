@@ -56,6 +56,44 @@ export function divergenceAt(i, side, { high, low, rsi, pivots }, d = DIVERGENCE
   return diverges ? { idx, prevIdx: prev.idx } : undefined;
 }
 
+// Puntaje 1–10 según el estudio histórico (15 años, 28 activos). Lo que más pesa:
+// el marco (semanal > diario), la ⭐ (divergencia alcista) y la pendiente de la EMA200.
+//  10  ▲ semanal + EMA200 subiendo + ⭐
+//   9  ▲ semanal + EMA200 subiendo
+//   8  ▲ diario + ⭐ + EMA200 subiendo
+//   7  ▲ diario + ⭐ · ▲ semanal + ⭐ sin dato de EMA200 (cripto)
+//   6  ▲ semanal + ⭐ con EMA200 bajando
+//   5  ▲ semanal sin dato de EMA200 (cripto)
+//   4  ▲ diario + EMA200 subiendo
+//   3  ▲ diario + EMA200 bajando · 🔵 sobreventa extrema semanal
+//   2  🔵 sobreventa extrema diaria · ▲ semanal con EMA200 bajando
+//   1  bajistas (🟠 / 🔴): solo en el resumen
+export function score(tf, e) {
+  if (SIGNAL_TYPES[e.signal].side === 'bear') return 1;
+  if (e.signal === 'rsi_extreme_low') return tf === '1w' ? 3 : 2;
+  const rising = e.emas?.[200]?.rising, star = Boolean(e.divergence);
+  if (tf === '1w') {
+    if (rising === true) return star ? 10 : 9;
+    if (rising === false) return star ? 6 : 2;
+    return star ? 7 : 5;
+  }
+  if (star) return rising === true ? 8 : 7;
+  return rising === true ? 4 : 3;
+}
+// Cómo se entrega cada aviso.
+//   strong  7–10: aviso destacado con 🔥
+//   watch   🔵 sobreventa extrema: suele seguir cayendo; queda en observación
+//   weak    ▲ semanal con EMA200 bajando: históricamente siguió cayendo
+//   summary bajistas: no anticiparon caídas; solo van al resumen semanal
+//   normal  el resto
+export function priority(tf, e) {
+  if (SIGNAL_TYPES[e.signal].side === 'bear') return 'summary';
+  if (e.signal === 'rsi_extreme_low') return 'watch';
+  if (score(tf, e) >= 7) return 'strong';
+  if (tf === '1w' && e.emas?.[200]?.rising === false) return 'weak';
+  return 'normal';
+}
+
 const sentKey = (symbol, tf, signal) => `rsi:${symbol}:${tf}:${signal}`;
 export const lastSent = (state, symbol, tf, signal) => state[sentKey(symbol, tf, signal)] ?? 0;
 
@@ -68,6 +106,7 @@ export async function deliverEvents(state, symbol, tf, events, send, persist) {
   for (const event of events) {
     await send(event);
     state[sentKey(symbol, tf, event.signal)] = event.confirmedTime;
+    if (event.score) state[`_score:${symbol}:${tf}:${event.signal}`] = event.score;
     persist(state);
   }
 }
@@ -83,17 +122,31 @@ export function chartLink(symbol, tf) {
 }
 const tfLabel = tf => tf === '1w' ? 'semanal' : 'diario';
 
-// Aviso breve: qué pasó, en qué tendencia está y, si aplica, la divergencia.
+// Aviso breve: qué pasó, qué tan relevante fue históricamente, la tendencia y el cierre.
 export function signalMessage(symbol, tf, e, now) {
   const type = SIGNAL_TYPES[e.signal];
-  const lines = [`${type.icon} <b>${symbol}</b> · ${tfLabel(tf)} · ${type.short} (RSI ${e.rsi.toFixed(1)})`];
-  const trend = trendSentence(e.emas);
-  if (trend) lines.push(trend);
-  if (e.divergence) {
+  const level = e.priority ?? priority(tf, e);
+  const points = e.score ?? score(tf, e);
+  const icon = level === 'strong' ? '🔥' : type.icon;
+  const label = level === 'watch' ? `en observación · ${type.short}` : type.short;
+  const lines = [`${icon} <b>${points}/10</b> · <b>${symbol}</b> · ${tfLabel(tf)} · ${label} (RSI ${e.rsi.toFixed(1)})`];
+  if (level === 'strong') {
+    const reasons = [];
+    if (tf === '1w' && e.emas?.[200]?.rising === true) reasons.push('rebote semanal dentro de una tendencia alcista');
+    if (e.divergence) reasons.push('divergencia alcista (el precio hizo un mínimo más bajo, el RSI no)');
+    lines.push(`${e.divergence ? '⭐' : '🔥'} Señal fuerte: ${reasons.join(' + ') || 'salida de sobreventa'}.`);
+  } else if (level === 'watch') {
+    lines.push('👀 Suele seguir cayendo unos días. Lo útil es esperar un ▲ con ⭐ en las próximas semanas.');
+  } else if (level === 'weak') {
+    lines.push('⚠️ Contra la tendencia: históricamente estos rebotes semanales siguieron cayendo.');
+  }
+  if (e.divergence && level !== 'strong') {
     lines.push(type.side === 'bull'
       ? '⭐ Divergencia alcista: el precio hizo un mínimo más bajo, pero el RSI no.'
       : '⭐ Divergencia bajista: el precio hizo un máximo más alto, pero el RSI no.');
   }
+  const trend = trendSentence(e.emas);
+  if (trend) lines.push(trend);
   const hours = Math.floor((now - e.confirmedTime) / 3600000);
   lines.push(`Cierre ${fmtDate(e.confirmedTime, false)} · ${e.price.toFixed(2)} USD${hours >= 24 ? ` · 🕒 hace ${hours} h, revisá el gráfico actual` : ''}`);
   lines.push(chartLink(symbol, tf));
@@ -151,16 +204,22 @@ export function weeklySummary(state, symbols, now) {
     ['1d', '1w'].filter(tf => tf in r.values).map(tf => `${tf} ${r.values[tf].toFixed(1)}`).join(' · ')}${
     r.ema200 === undefined ? '' : ` · EMA200 ${pct(r.ema200)}${Math.abs(r.ema200) <= EMA_NEAR_PCT ? ' 📍' : ''}`}`;
   const lines = [`📊 <b>Resumen semanal RSI</b> · ${fmtDate(now, false)}`, ''];
-  lines.push('<b>Avisos de la semana</b>');
-  if (crosses.length) {
-    for (const c of crosses.sort((a, b) => a.t - b.t)) {
-      lines.push(`${SIGNAL_TYPES[c.signal].icon} ${c.symbol} · ${c.tf} · ${SIGNAL_TYPES[c.signal].title} · ${fmtDate(c.t, false)}`);
-    }
-  } else lines.push('Ninguno.');
+  // El puntaje guardado corresponde al último aviso de ese tipo; los anteriores no tienen puntaje.
+  const scoreOf = c => SIGNAL_TYPES[c.signal].side === 'bear' ? 1 : state[`_score:${c.symbol}:${c.tf}:${c.signal}`];
+  const fmtCross = c => {
+    const pts = scoreOf(c), icon = pts >= 7 ? '🔥' : SIGNAL_TYPES[c.signal].icon;
+    return `${pts ? `<b>${pts}/10</b> ` : ''}${icon} ${c.symbol} · ${c.tf} · ${SIGNAL_TYPES[c.signal].short} · ${fmtDate(c.t, false)}`;
+  };
+  crosses.sort((a, b) => (scoreOf(b) ?? 0) - (scoreOf(a) ?? 0) || a.t - b.t);
+  lines.push('<b>Avisos de la semana</b> (de mayor a menor puntaje)');
+  lines.push(...(crosses.length ? crosses.map(fmtCross) : ['Ninguno.']));
   lines.push('', `<b>Zona baja</b> (RSI ≤ ${RSI.nearLow})`);
   lines.push(...(low.length ? low.sort((a, b) => a.min - b.min).map(r => fmtRow(r, true)) : ['Ninguno.']));
   lines.push('', `<b>Zona alta</b> (RSI ≥ ${RSI.nearHigh})`);
   lines.push(...(high.length ? high.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
-  lines.push('', `🔵/🔴 extrema (${RSI.extremeLow}/${RSI.extremeHigh}) · 🟢/🟠 sobreventa/sobrecompra (${RSI.oversold}/${RSI.overbought}) · ⚪ cerca · EMA200 = distancia del precio a la media diaria (📍 a menos de ${EMA_NEAR_PCT}%)`);
+  lines.push('', '<b>Cómo leerlo</b>',
+    '🔥 7–10 señal fuerte · 🟢 2–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
+    '10 = ▲ semanal + EMA200 subiendo + ⭐ · 8 = ▲ diario + ⭐ + EMA200 subiendo',
+    `Zonas: 🔵 ≤${RSI.extremeLow} · 🟢 ≤${RSI.oversold} · 🟠 ≥${RSI.overbought} · 🔴 ≥${RSI.extremeHigh} · ⚪ cerca · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
   return lines.join('\n');
 }

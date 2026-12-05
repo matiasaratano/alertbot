@@ -1,34 +1,48 @@
 # Alertbot: avisos RSI diarios y semanales por Telegram
 
-Revisa una vez por día velas **diarias y semanales** de 4 cripto (Kraken) y 24 acciones/ETFs (Twelve Data). Avisa cuando el RSI(14) marca un evento. Sirve para fijarse en un activo y analizarlo por tu cuenta; no es una señal para operar.
+Revisa una vez por día velas **diarias y semanales** de 4 cripto (Kraken) y 25 acciones/ETFs (Twelve Data). Avisa cuando el RSI(14) marca un evento. Sirve para fijarse en un activo y analizarlo por tu cuenta; no es una señal para operar.
 
 ## Avisos
 
-| Aviso | Regla (vela cerrada) |
-|---|---|
-| 🟢 RSI sale de sobreventa | RSI cruza 30 hacia arriba |
-| 🟠 RSI sale de sobrecompra | RSI cruza 70 hacia abajo |
-| 🔵 Sobreventa extrema | RSI baja de 20 |
-| 🔴 Sobrecompra extrema | RSI supera 80 |
+Cada aviso trae un **puntaje del 1 al 10**. Lo que más pesa es el marco (semanal más que diario), la ⭐ (divergencia alcista) y si la EMA200 sube.
 
-- ⭐ **Con divergencia**: el aviso lo indica si el extremo de precio de las últimas 10 velas es más bajo (o más alto) que el pivot anterior y el RSI no lo acompaña. Solo usa velas ya cerradas.
-- **Formato breve**: una línea con el evento, una frase sobre la tendencia, la divergencia si la hay, el cierre con el precio y el link a TradingView. Ejemplo:
-  ```
-  🟢 SOLUSD · diario · sale de sobreventa (RSI 31.5)
-  Tendencia bajista: 24% debajo de la EMA200, que sigue bajando.
-  Cierre 23/11 · 71.95 USD
-  ```
-- **Tendencia**: la frase sale de la distancia a la EMA200 y de si la media sube o baja respecto de 20 velas atrás. 📍 marca que el precio está a menos de 3% de la EMA200. Sin historial para la EMA200 (semanal cripto), usa la EMA50.
+| Puntaje | Señal | Cómo llega |
+|---|---|---|
+| 🔥 10 | ▲ semanal + EMA200 subiendo + ⭐ | Aviso destacado |
+| 🔥 9 | ▲ semanal + EMA200 subiendo | Aviso destacado |
+| 🔥 8 | ▲ diario + ⭐ + EMA200 subiendo | Aviso destacado |
+| 🔥 7 | ▲ diario + ⭐ (o ▲ semanal + ⭐ sin dato de EMA200, cripto) | Aviso destacado |
+| 🟢 6 | ▲ semanal + ⭐ con EMA200 bajando | Aviso con ⚠️ |
+| 🟢 5 | ▲ semanal sin dato de EMA200 (cripto) | Aviso |
+| 🟢 4 | ▲ diario + EMA200 subiendo | Aviso |
+| 🟢 3 / 🔵 3 | ▲ diario con EMA200 bajando / sobreventa extrema semanal | Aviso |
+| 🔵 2 / 🟢 2 | Sobreventa extrema diaria ("en observación") / ▲ semanal con EMA200 bajando (⚠️) | Aviso |
+| 🟠 🔴 1 | Sale de sobrecompra (70) / sobrecompra extrema (80) | Solo en el resumen semanal |
+
+Colores: ▲ / 🟢 = RSI cruza 30 hacia arriba · 🔵 = RSI baja de 20 · 🟠 = RSI cruza 70 hacia abajo · 🔴 = RSI supera 80 · 🔥 = puntaje 7 o más.
+
+Prioridades tomadas de un estudio sobre 15 años de datos diarios de los 28 activos, comparando el rendimiento posterior con el habitual de cada activo:
+
+- **▲ semanal con la EMA200 subiendo** fue lo mejor: mediana +6% en 10 semanas, 68% de aciertos.
+- **▲ diario con ⭐** le sigue: +3,6% en 20 días, 68% de aciertos. Sin ⭐ no aportó nada.
+- **▲ semanal con la EMA200 bajando** siguió cayendo; llega con un aviso ⚠️.
+- **El ● azul solo** siguió cayendo en promedio, por eso queda "en observación".
+- **Las señales bajistas** no anticiparon caídas en estos activos, por eso van solo al resumen.
+
+Hay sesgo de supervivencia (los activos se eligieron hoy) y las muestras semanales son chicas.
+
+- ⭐ **Divergencia**: el extremo de precio de las últimas 10 velas es más bajo (o más alto) que el pivot anterior y el RSI no lo acompaña. Solo usa velas cerradas.
+- **Formato breve**: evento, prioridad si corresponde, una frase de tendencia (distancia a la EMA200 y si sube o baja), cierre con precio y link a TradingView. 📍 marca que el precio está a menos de 3% de la EMA200. Sin historial para la EMA200 (semanal cripto) usa la EMA50, así que en ese caso el ▲ semanal solo es 🔥 si trae ⭐.
 - Cada cruce se avisa una sola vez.
 
-**Resumen semanal** (lunes ~10:20 ART): muestra los avisos de la semana y los activos con RSI ≤ 35 o ≥ 65 en diario o semanal, ordenados por extremo, con la distancia a la EMA200 diaria.
+**Resumen semanal** (lunes ~10:20 ART): avisos de la semana ordenados por puntaje, más los activos con RSI ≤ 35 o ≥ 65 en diario o semanal, con la distancia a la EMA200 diaria.
 
 ## Activos
 
 Se configuran en [config.mjs](config.mjs).
 
 - **Cripto**: BTCUSD, ETHUSD, SOLUSD, BNBUSD.
-- **Acciones/ETFs**: NU, MELI, NFLX, MSFT, GOOGL, TSLA, NVDA, AVGO, KO, MSTR, MU, AMD, INTC, AAPL, AMZN, META, TSM, PLTR, JPM, V, LLY, COST, SPY y QQQ.
+- **Acciones/ETFs**: NU, MELI, NFLX, MSFT, GOOGL, TSLA, NVDA, AVGO, KO, MSTR, MU, AMD, INTC, AAPL, SNDK, AMZN, META, TSM, PLTR, JPM, V, LLY, COST, SPY y QQQ.
 
 ## Horario
 

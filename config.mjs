@@ -2,7 +2,7 @@
 export const CRYPTO_SYMBOLS = ['BTCUSD', 'ETHUSD', 'SOLUSD', 'BNBUSD'];
 export const STOCK_SYMBOLS = [
   // Pedidos
-  'NU', 'MELI', 'NFLX', 'MSFT', 'GOOGL', 'TSLA', 'NVDA', 'AVGO', 'KO', 'MSTR', 'MU', 'AMD', 'INTC', 'AAPL',
+  'NU', 'MELI', 'NFLX', 'MSFT', 'GOOGL', 'TSLA', 'NVDA', 'AVGO', 'KO', 'MSTR', 'MU', 'AMD', 'INTC', 'AAPL', 'SNDK',
   // Agregados: grandes del índice, semis, finanzas, salud, consumo y dos ETFs de referencia
   'AMZN', 'META', 'TSM', 'PLTR', 'JPM', 'V', 'LLY', 'COST', 'SPY', 'QQQ',
 ];

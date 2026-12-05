@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary } from './signals.mjs';
+import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, priority, score } from './signals.mjs';
 import { fetchKrakenKlines, fetchTwelveDataSeries } from './data-sources.mjs';
 import { latestStockClose, latestCryptoClose } from './market-calendar.mjs';
 import { sendTelegram } from './telegram.mjs';
@@ -8,7 +8,7 @@ import { CRYPTO_SYMBOLS, STOCK_SYMBOLS, TIMEFRAMES, RSI, HISTORY, maxAlertDelayM
 
 const STATE_FILE = new URL('./state.json', import.meta.url);
 // Claves vigentes. El resto (versiones anteriores, 4h, activos quitados) se descarta al cargar.
-const CURRENT_KEY = /^(rsi|_rsi|_rsiAt|_ema200|_checked):[A-Z.]+:(1d|1w)(:|$)|^_summaryWeek$/;
+const CURRENT_KEY = /^(rsi|_rsi|_rsiAt|_ema200|_score|_checked):[A-Z.]+:(1d|1w)(:|$)|^_summaryWeek$/;
 
 export function pruneState(raw) {
   const state = {};
@@ -58,8 +58,11 @@ export async function scanMarkets({ state, persist, send, clock = Date.now,
       if (tf === '1d' && lastEmas[200]) state[`_ema200:${symbol}:1d`] = Number(lastEmas[200].pct.toFixed(2));
       state[`_rsi:${symbol}:${tf}`] = Number(lastRsi.toFixed(2));
       state[`_rsiAt:${symbol}:${tf}`] = candles.closeTime.at(-1);
-      const accepted = pendingEvents(state, symbol, tf, events, clock(), maxDelay);
+      const accepted = pendingEvents(state, symbol, tf, events, clock(), maxDelay)
+        .map(ev => ({ ...ev, priority: priority(tf, ev), score: score(tf, ev) }));
+      // Las bajistas se registran (para el resumen semanal) pero no se envían sueltas.
       await deliverEvents(state, symbol, tf, accepted, async ev => {
+        if (ev.priority === 'summary') return;
         await send(signalMessage(symbol, tf, ev, clock())); alertsSent++;
       }, persist);
       // Si el proveedor todavía no publicó el cierre esperado, se reintenta en la próxima corrida.

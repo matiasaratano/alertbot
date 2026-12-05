@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rsiWilder, crossEvents, findPivots } from './indicators.mjs';
-import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence } from './signals.mjs';
+import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence, priority, score } from './signals.mjs';
 import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
 import { latestCryptoClose, latestStockClose, stockBarTimes, stockWeekTimes } from './market-calendar.mjs';
@@ -73,7 +73,9 @@ test('bullish RSI divergence is attached to the oversold exit', () => {
     [['rsi_extreme_low', 25, false], ['rsi_buy', 33, false], ['rsi_buy', 48, true]]);
   const div = events.at(-1).divergence, t = candles(c).openTime;
   assert.deepEqual([div.prevTime, div.pivotTime], [t[29], t[47]]);
-  assert.match(signalMessage('NVDA', '1d', events.at(-1), NOW), /⭐ Divergencia alcista: el precio hizo un mínimo más bajo, pero el RSI no\./);
+  const strong = signalMessage('NVDA', '1d', events.at(-1), NOW);
+  assert.match(strong, /^🔥 <b>7\/10<\/b> · <b>NVDA<\/b> · diario · sale de sobreventa/);
+  assert.match(strong, /⭐ Señal fuerte: divergencia alcista/);
 });
 
 test('dedup, expiry and retry of unsent events', async () => {
@@ -88,13 +90,40 @@ test('dedup, expiry and retry of unsent events', async () => {
 test('message: Spanish labels, chart link and recovered notice', () => {
   const e = { signal: 'rsi_extreme_low', level: 20, previousRsi: 21.2, rsi: 18.4, price: 12.5, emas: { 50: { pct: -8.4, rising: false }, 200: { pct: -16.7, rising: false } }, confirmedTime: NOW - 30 * 3600000 };
   const text = signalMessage('NU', '1d', e, NOW);
-  assert.equal(text.split('\n').length, 4);
-  assert.match(text, /^🔵 <b>NU<\/b> · diario · sobreventa extrema \(RSI 18\.4\)$/m);
+  assert.equal(text.split('\n').length, 5);
+  assert.match(text, /^🔵 <b>2\/10<\/b> · <b>NU<\/b> · diario · en observación · sobreventa extrema \(RSI 18\.4\)$/m);
+  assert.match(text, /^👀 Suele seguir cayendo/m);
   assert.match(text, /^Tendencia bajista: 17% debajo de la EMA200, que sigue bajando\.$/m);
   assert.match(text, /^Cierre \d\d\/\d\d · 12\.50 USD · 🕒 hace 30 h/m);
   assert.match(text, /symbol=NU&interval=D/);
   assert.match(signalMessage('BTCUSD', '1w', { ...e, confirmedTime: NOW }, NOW), /KRAKEN%3ABTCUSD&interval=W/);
   assert.doesNotMatch(signalMessage('BTCUSD', '1w', { ...e, confirmedTime: NOW }, NOW), /🕒/);
+});
+
+test('priority follows the historical study', () => {
+  const up = { 200: { pct: 5, rising: true } }, down = { 200: { pct: -5, rising: false } };
+  assert.equal(priority('1w', { signal: 'rsi_buy', emas: up }), 'strong');
+  assert.equal(priority('1w', { signal: 'rsi_buy', emas: down }), 'weak');
+  assert.equal(priority('1w', { signal: 'rsi_buy', emas: {} }), 'normal');
+  assert.equal(priority('1d', { signal: 'rsi_buy', emas: up }), 'normal');
+  const star = { divergence: {} };
+  assert.deepEqual([
+    score('1w', { signal: 'rsi_buy', emas: up, ...star }), score('1w', { signal: 'rsi_buy', emas: up }),
+    score('1d', { signal: 'rsi_buy', emas: up, ...star }), score('1d', { signal: 'rsi_buy', emas: down, ...star }),
+    score('1w', { signal: 'rsi_buy', emas: down, ...star }), score('1w', { signal: 'rsi_buy', emas: {} }),
+    score('1d', { signal: 'rsi_buy', emas: up }), score('1d', { signal: 'rsi_buy', emas: down }),
+    score('1d', { signal: 'rsi_extreme_low', emas: up }), score('1w', { signal: 'rsi_buy', emas: down }),
+    score('1d', { signal: 'rsi_sell', emas: up }),
+  ], [10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1]);
+  assert.equal(priority('1d', { signal: 'rsi_buy', emas: down, divergence: {} }), 'strong');
+  assert.equal(priority('1d', { signal: 'rsi_extreme_low', emas: up, divergence: {} }), 'watch');
+  assert.equal(priority('1w', { signal: 'rsi_sell', emas: up }), 'summary');
+  assert.equal(priority('1d', { signal: 'rsi_extreme_high', emas: up }), 'summary');
+  const weak = signalMessage('INTC', '1w', { signal: 'rsi_buy', rsi: 31, price: 20, emas: down, confirmedTime: NOW }, NOW);
+  assert.match(weak, /⚠️ Contra la tendencia/);
+  const strongW = signalMessage('META', '1w', { signal: 'rsi_buy', rsi: 31, price: 20, emas: up, confirmedTime: NOW }, NOW);
+  assert.match(strongW, /^🔥 <b>9\/10<\/b> · <b>META<\/b> · semanal/);
+  assert.match(strongW, /Señal fuerte: rebote semanal dentro de una tendencia alcista/);
 });
 
 test('EMA context distinguishes a pullback in an uptrend from a reclaim in a downtrend', () => {
@@ -112,12 +141,14 @@ test('EMA context distinguishes a pullback in an uptrend from a reclaim in a dow
 test('weekly summary lists recent alerts and zones, skipping stale values', () => {
   const state = {
     'rsi:NVDA:1d:rsi_buy': NOW - 2 * DAY, 'rsi:AAPL:1d:rsi_sell': NOW - 9 * DAY,
+    'rsi:META:1w:rsi_buy': NOW - DAY, '_score:META:1w:rsi_buy': 9, '_score:NVDA:1d:rsi_buy': 3, 'rsi:COST:1d:rsi_sell': NOW - DAY,
     '_rsi:NVDA:1d': 31.5, '_rsiAt:NVDA:1d': NOW, '_ema200:NVDA:1d': -2.4, '_rsi:NVDA:1w': 18, '_rsiAt:NVDA:1w': NOW,
     '_rsi:MSTR:1d': 82, '_rsiAt:MSTR:1d': NOW, '_rsi:KO:1d': 50, '_rsiAt:KO:1d': NOW,
     '_rsi:TSLA:1d': 10, '_rsiAt:TSLA:1d': NOW - 20 * DAY,
   };
-  const text = weeklySummary(state, ['NVDA', 'AAPL', 'MSTR', 'KO', 'TSLA'], NOW);
-  assert.match(text, /NVDA · 1d · RSI sale de sobreventa/);
+  const text = weeklySummary(state, ['NVDA', 'AAPL', 'MSTR', 'KO', 'TSLA', 'META', 'COST'], NOW);
+  assert.match(text, /\(de mayor a menor puntaje\)\n<b>9\/10<\/b> 🔥 META · 1w · sale de sobreventa · \d\d\/\d\d\n<b>3\/10<\/b> 🟢 NVDA · 1d · sale de sobreventa · \d\d\/\d\d\n<b>1\/10<\/b> 🟠 COST · 1d · sale de sobrecompra/);
+  assert.match(text, /<b>Cómo leerlo<\/b>/);
   assert.doesNotMatch(text, /AAPL/);
   assert.match(text, /🔵 NVDA · 1d 31\.5 · 1w 18\.0 · EMA200 −2\.4% 📍/);
   assert.match(text, /🔴 MSTR · 1d 82\.0$/m);
@@ -141,6 +172,17 @@ test('scanner: sends once per close, caches RSI and sends the weekly summary onc
   const again = await scanMarkets({ ...opts, cryptoFetch: async () => assert.fail('ya revisado') });
   assert.equal(again.alertsSent + Number(again.summarySent), 0);
   assert.equal(messages.length, 2);
+});
+test('scanner records bearish events for the summary without sending them', async () => {
+  const state = { _summaryWeek: Infinity }, messages = [];
+  const up = rebound().map(x => 200 - x);
+  const result = await scanMarkets({
+    state, clock: () => NOW, persist: () => {}, send: async m => messages.push(m),
+    cryptoSymbols: ['BTCUSD'], stockSymbols: [], timeframes: ['1d'], cryptoFetch: async () => candles(up),
+  });
+  assert.equal(result.alertsSent, 0);
+  assert.deepEqual(messages, []);
+  assert.equal(state['rsi:BTCUSD:1d:rsi_sell'], LAST_CLOSE);
 });
 test('scanner retries a late provider and isolates errors per symbol', async () => {
   const state = {}, messages = [];
