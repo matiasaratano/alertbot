@@ -35,7 +35,7 @@ Hay sesgo de supervivencia (los activos se eligieron hoy) y las muestras semanal
 - **Formato breve**: evento, prioridad si corresponde, una frase de tendencia (distancia a la EMA200 y si sube o baja), cierre con precio y link a TradingView. 📍 marca que el precio está a menos de 3% de la EMA200. Sin historial para la EMA200 (semanal cripto) usa la EMA50, así que en ese caso el ▲ semanal solo es 🔥 si trae ⭐.
 - Cada cruce se avisa una sola vez.
 
-**Resumen semanal** (lunes ~10:20 ART): avisos de la semana ordenados por puntaje, más los activos con RSI ≤ 35 o ≥ 65 en diario o semanal, con la distancia a la EMA200 diaria.
+**Resumen semanal** (lunes): avisos de la semana ordenados por puntaje, con el RSI actual. Debajo, los otros activos con RSI ≤ 35 o ≥ 65 en diario o semanal (sin repetir los de arriba), con la distancia a la EMA200 diaria. En las zonas, 🔵/🔴 marca extremo (≤20 / ≥80) y la negrita, RSI ≤30 o ≥70.
 
 ## Activos
 
@@ -46,12 +46,12 @@ Se configuran en [config.mjs](config.mjs).
 
 ## Horario
 
-El GitHub Action corre a las 13:17 UTC (10:17 ART). A esa hora ya cerraron la vela diaria cripto (00:00 UTC) y la de Nueva York del día anterior. GitHub puede demorar el cron.
+El GitHub Action está programado a las 10:17 ART, con respaldos a las 11:47, 14:17 y 17:17. GitHub suele demorar el cron varias horas. La primera corrida que cae entre las 09:00 y las 21:00 ART envía los avisos; las otras no hacen nada. Si GitHub larga una corrida entre las 21:00 y las 09:00, no envía nada y los avisos llegan con la próxima a la mañana. A las 10:17 ya cerraron la vela diaria cripto (00:00 UTC) y la de Nueva York del día anterior.
 
 - **Semanal de acciones**: se revisa el sábado, después del cierre del viernes.
 - **Semanal cripto y resumen**: se revisan el lunes.
 - **Recuperación**: si una corrida falla, se recuperan cierres de hasta 72 h (`MAX_ALERT_DELAY_MINUTES`).
-- **Prueba manual**: botón "Run workflow" en Actions.
+- **Prueba manual**: botón "Run workflow" en Actions; ignora el horario de silencio.
 
 ## Uso
 

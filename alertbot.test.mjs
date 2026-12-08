@@ -6,7 +6,7 @@ import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
 import { latestCryptoClose, latestStockClose, stockBarTimes, stockWeekTimes } from './market-calendar.mjs';
 import { sendTelegram } from './telegram.mjs';
-import { TF_MS } from './config.mjs';
+import { TF_MS, isQuietHour } from './config.mjs';
 
 const DAY = TF_MS['1d'];
 const NOW = Date.parse('2026-11-21T00:30:00Z');
@@ -145,13 +145,17 @@ test('weekly summary lists recent alerts and zones, skipping stale values', () =
     '_rsi:NVDA:1d': 31.5, '_rsiAt:NVDA:1d': NOW, '_ema200:NVDA:1d': -2.4, '_rsi:NVDA:1w': 18, '_rsiAt:NVDA:1w': NOW,
     '_rsi:MSTR:1d': 82, '_rsiAt:MSTR:1d': NOW, '_rsi:KO:1d': 50, '_rsiAt:KO:1d': NOW,
     '_rsi:TSLA:1d': 10, '_rsiAt:TSLA:1d': NOW - 20 * DAY,
+    'rsi:BTCUSD:1d:rsi_extreme_low': NOW - DAY, '_rsi:BTCUSD:1d': 25.7, '_rsiAt:BTCUSD:1d': NOW,
+    '_rsi:AMD:1d': 31.5, '_rsiAt:AMD:1d': NOW, '_ema200:AMD:1d': -2.4, '_rsi:AMD:1w': 18, '_rsiAt:AMD:1w': NOW,
   };
-  const text = weeklySummary(state, ['NVDA', 'AAPL', 'MSTR', 'KO', 'TSLA', 'META', 'COST'], NOW);
-  assert.match(text, /\(de mayor a menor puntaje\)\n<b>9\/10<\/b> 🔥 META · 1w · sale de sobreventa · \d\d\/\d\d\n<b>3\/10<\/b> 🟢 NVDA · 1d · sale de sobreventa · \d\d\/\d\d\n<b>1\/10<\/b> 🟠 COST · 1d · sale de sobrecompra/);
+  const text = weeklySummary(state, ['NVDA', 'AAPL', 'MSTR', 'KO', 'TSLA', 'META', 'COST', 'BTCUSD', 'AMD'], NOW);
+  assert.match(text, /\(de mayor a menor puntaje\)\n<b>9\/10<\/b> 🔥 META · 1w · sale de sobreventa · \d\d\/\d\d\n<b>3\/10<\/b> 🟢 NVDA · 1d · sale de sobreventa · \d\d\/\d\d · RSI ahora 31\.5\n<b>2\/10<\/b> 🔵 BTCUSD · 1d · sobreventa extrema · \d\d\/\d\d · RSI ahora 25\.7\n<b>1\/10<\/b> 🟠 COST · 1d · sale de sobrecompra/);
+  // Los que ya tienen aviso no se repiten en las zonas.
+  assert.match(text, /<b>Otros en zona baja<\/b>[^]*🔵 AMD · 1d 31\.5 · 1w <b>18\.0<\/b> · EMA200 −2\.4% 📍/);
+  assert.doesNotMatch(text, /(NVDA|BTCUSD) · 1d \d/);
   assert.match(text, /<b>Cómo leerlo<\/b>/);
   assert.doesNotMatch(text, /AAPL/);
-  assert.match(text, /🔵 NVDA · 1d 31\.5 · 1w 18\.0 · EMA200 −2\.4% 📍/);
-  assert.match(text, /🔴 MSTR · 1d 82\.0$/m);
+  assert.match(text, /🔴 MSTR · 1d <b>82\.0<\/b>$/m);
   assert.doesNotMatch(text, /KO ·|TSLA/);
 });
 
@@ -253,4 +257,13 @@ test('Telegram requires ok=true even with HTTP 200', async () => {
     globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error_code: 400 }) });
     await assert.rejects(sendTelegram('t', '1', 'hola'), /Telegram error/);
   } finally { globalThis.fetch = oldFetch; }
+});
+
+test('quiet hours: 21–09 ART', () => {
+  const at = iso => isQuietHour(Date.parse(iso));
+  assert.equal(at('2026-12-08T03:03:00Z'), true);  // 00:03 ART
+  assert.equal(at('2026-12-08T00:30:00Z'), true);  // 21:30 ART
+  assert.equal(at('2026-12-08T11:59:00Z'), true);  // 08:59 ART
+  assert.equal(at('2026-12-08T12:00:00Z'), false); // 09:00 ART
+  assert.equal(at('2026-12-08T23:59:00Z'), false); // 20:59 ART
 });

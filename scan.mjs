@@ -4,7 +4,7 @@ import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummar
 import { fetchKrakenKlines, fetchTwelveDataSeries } from './data-sources.mjs';
 import { latestStockClose, latestCryptoClose } from './market-calendar.mjs';
 import { sendTelegram } from './telegram.mjs';
-import { CRYPTO_SYMBOLS, STOCK_SYMBOLS, TIMEFRAMES, RSI, HISTORY, maxAlertDelayMs } from './config.mjs';
+import { CRYPTO_SYMBOLS, STOCK_SYMBOLS, TIMEFRAMES, RSI, HISTORY, maxAlertDelayMs, isQuietHour } from './config.mjs';
 
 const STATE_FILE = new URL('./state.json', import.meta.url);
 // Claves vigentes. El resto (versiones anteriores, 4h, activos quitados) se descarta al cargar.
@@ -90,6 +90,11 @@ export async function run() {
   const token = process.env.TELEGRAM_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   const dryRun = process.argv.includes('--dry-run');
   if (!dryRun && (!token || !chat)) throw new Error('Faltan TELEGRAM_TOKEN / TELEGRAM_CHAT_ID');
+  const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || process.argv.includes('--force');
+  if (!dryRun && !manual && isQuietHour(Date.now())) {
+    console.log('Horario de silencio (21–09 ART): no se envía nada; lo hace la próxima corrida.');
+    return { alertsSent: 0, checked: 0, summarySent: false, healthy: true, errors: [], quiet: true };
+  }
   if (!process.env.TWELVEDATA_API_KEY) console.warn('Sin TWELVEDATA_API_KEY: solo se revisan cripto.');
   const state = loadState();
   const result = await scanMarkets({

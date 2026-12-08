@@ -197,29 +197,35 @@ export function weeklySummary(state, symbols, now) {
     if (row.min <= RSI.nearLow) low.push(row);
     if (row.max >= RSI.nearHigh) high.push(row);
   }
-  const marker = (v, isLow) => isLow
-    ? (v <= RSI.extremeLow ? '🔵' : v <= RSI.oversold ? '🟢' : '⚪')
-    : (v >= RSI.extremeHigh ? '🔴' : v >= RSI.overbought ? '🟠' : '⚪');
+  // En las zonas, 🔵/🔴 = extremo (≤20 / ≥80) y en negrita lo que ya está en sobreventa/sobrecompra.
+  // No se usan 🟢/🟠 para no confundir con los avisos de salida de zona.
+  const marker = (v, isLow) => isLow ? (v <= RSI.extremeLow ? '🔵' : '⚪') : (v >= RSI.extremeHigh ? '🔴' : '⚪');
+  const fmtRsi = v => (v <= RSI.oversold || v >= RSI.overbought) ? `<b>${v.toFixed(1)}</b>` : v.toFixed(1);
   const fmtRow = (r, isLow) => `${marker(isLow ? r.min : r.max, isLow)} ${r.symbol} · ${
-    ['1d', '1w'].filter(tf => tf in r.values).map(tf => `${tf} ${r.values[tf].toFixed(1)}`).join(' · ')}${
+    ['1d', '1w'].filter(tf => tf in r.values).map(tf => `${tf} ${fmtRsi(r.values[tf])}`).join(' · ')}${
     r.ema200 === undefined ? '' : ` · EMA200 ${pct(r.ema200)}${Math.abs(r.ema200) <= EMA_NEAR_PCT ? ' 📍' : ''}`}`;
   const lines = [`📊 <b>Resumen semanal RSI</b> · ${fmtDate(now, false)}`, ''];
-  // El puntaje guardado corresponde al último aviso de ese tipo; los anteriores no tienen puntaje.
-  const scoreOf = c => SIGNAL_TYPES[c.signal].side === 'bear' ? 1 : state[`_score:${c.symbol}:${c.tf}:${c.signal}`];
+  // El puntaje del ▲ se guarda al enviarlo; el resto (●, bajistas) no depende del contexto y se recalcula.
+  const scoreOf = c => state[`_score:${c.symbol}:${c.tf}:${c.signal}`]
+    ?? (c.signal === 'rsi_buy' ? undefined : score(c.tf, { signal: c.signal }));
+  const rsiNow = c => { const v = state[`_rsi:${c.symbol}:${c.tf}`]; return Number.isFinite(v) ? ` · RSI ahora ${v.toFixed(1)}` : ''; };
   const fmtCross = c => {
     const pts = scoreOf(c), icon = pts >= 7 ? '🔥' : SIGNAL_TYPES[c.signal].icon;
-    return `${pts ? `<b>${pts}/10</b> ` : ''}${icon} ${c.symbol} · ${c.tf} · ${SIGNAL_TYPES[c.signal].short} · ${fmtDate(c.t, false)}`;
+    return `${pts ? `<b>${pts}/10</b> ` : ''}${icon} ${c.symbol} · ${c.tf} · ${SIGNAL_TYPES[c.signal].short} · ${fmtDate(c.t, false)}${rsiNow(c)}`;
   };
   crosses.sort((a, b) => (scoreOf(b) ?? 0) - (scoreOf(a) ?? 0) || a.t - b.t);
   lines.push('<b>Avisos de la semana</b> (de mayor a menor puntaje)');
   lines.push(...(crosses.length ? crosses.map(fmtCross) : ['Ninguno.']));
-  lines.push('', `<b>Zona baja</b> (RSI ≤ ${RSI.nearLow})`);
-  lines.push(...(low.length ? low.sort((a, b) => a.min - b.min).map(r => fmtRow(r, true)) : ['Ninguno.']));
-  lines.push('', `<b>Zona alta</b> (RSI ≥ ${RSI.nearHigh})`);
-  lines.push(...(high.length ? high.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
+  // Las zonas muestran solo activos que no aparecen arriba, para no repetirlos.
+  const listed = new Set(crosses.map(c => c.symbol)), others = listed.size ? 'Otros en zona' : 'Zona';
+  const lowRest = low.filter(r => !listed.has(r.symbol)), highRest = high.filter(r => !listed.has(r.symbol));
+  lines.push('', `<b>${others} baja</b> (RSI ≤ ${RSI.nearLow})`);
+  lines.push(...(lowRest.length ? lowRest.sort((a, b) => a.min - b.min).map(r => fmtRow(r, true)) : ['Ninguno.']));
+  lines.push('', `<b>${others} alta</b> (RSI ≥ ${RSI.nearHigh})`);
+  lines.push(...(highRest.length ? highRest.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
   lines.push('', '<b>Cómo leerlo</b>',
     '🔥 7–10 señal fuerte · 🟢 2–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
     '10 = ▲ semanal + EMA200 subiendo + ⭐ · 8 = ▲ diario + ⭐ + EMA200 subiendo',
-    `Zonas: 🔵 ≤${RSI.extremeLow} · 🟢 ≤${RSI.oversold} · 🟠 ≥${RSI.overbought} · 🔴 ≥${RSI.extremeHigh} · ⚪ cerca · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
+    `Zonas: 🔵 ≤${RSI.extremeLow} · 🔴 ≥${RSI.extremeHigh} · <b>negrita</b> ≤${RSI.oversold} o ≥${RSI.overbought} · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
   return lines.join('\n');
 }

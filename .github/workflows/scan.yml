@@ -2,11 +2,14 @@ name: Scan crypto & stock signals
 
 on:
   schedule:
-    # Una vez por día, 13:17 UTC (10:17 ART). A esa hora ya cerraron la vela diaria
-    # cripto (00:00 UTC) y la de Nueva York del día anterior. El cron de medianoche
-    # UTC sufría demoras de 4 a 10 h en GitHub; a media mañana suele ser más puntual.
+    # 13:17 UTC = 10:17 ART. GitHub suele demorar el cron entre 4 y 14 h, así que hay
+    # corridas de respaldo. La primera que cae fuera del silencio (21–09 ART) hace el
+    # trabajo; las demás ven el cierre ya revisado y no piden datos ni envían nada.
     # Semanal de acciones: sábado. Semanal cripto y resumen: lunes.
     - cron: "17 13 * * *"
+    - cron: "47 14 * * *"
+    - cron: "17 17 * * *"
+    - cron: "17 20 * * *"
   workflow_dispatch: {} # botón "Run workflow" manual en GitHub para probar
 
 # evita que dos corridas se pisen entre sí (una corrida lenta + el próximo
