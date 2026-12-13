@@ -26,18 +26,19 @@ export const HISTORY = 700;
 // Margen para que el proveedor publique la vela cerrada.
 export const SETTLEMENT_MS = 60000;
 
-// Horario de silencio en hora argentina (UTC−3): si GitHub larga la corrida tarde, no se
-// envía nada y la próxima corrida en horario hace el trabajo. Las corridas manuales lo ignoran.
+// Horario de silencio en hora argentina (UTC−3): si GitHub larga la corrida de noche, los
+// mensajes llegan sin sonido ni notificación y se ven a la mañana. Se revisa igual: GitHub
+// llegó a correr todos los días de madrugada y saltear esas corridas dejaba al bot sin revisar.
 export const QUIET_HOURS_ART = { from: 21, to: 9 };
 export function isQuietHour(now, { from, to } = QUIET_HOURS_ART) {
   const hour = new Date(now - 3 * 3600000).getUTCHours();
   return from > to ? hour >= from || hour < to : hour >= from && hour < to;
 }
 
-// Ventana de recuperación: el cron corre una vez por día; 72 h cubren un día perdido
-// y el fin de semana de las acciones.
+// Ventana de recuperación: GitHub demora el cron hasta ~17 h; 7 días cubren corridas perdidas
+// y el fin de semana de las acciones. Los avisos atrasados llegan marcados con "hace N h".
 export function maxAlertDelayMs() {
-  const minutes = Number(process.env.MAX_ALERT_DELAY_MINUTES ?? 4320);
+  const minutes = Number(process.env.MAX_ALERT_DELAY_MINUTES ?? 10080);
   if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('MAX_ALERT_DELAY_MINUTES inválido');
   return minutes * 60000;
 }

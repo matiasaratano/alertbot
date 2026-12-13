@@ -3,7 +3,7 @@
 export function createTelegramSender({fetchImpl=(...args)=>fetch(...args),clock=Date.now,
   sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   const lastAttempt=new Map();
-  return async function send(token,chatId,text) {
+  return async function send(token,chatId,text,{silent=false}={}) {
     const key=`${token}:${chatId}`;
     const spacing=/^\d+$/.test(String(chatId))?1100:3100;
     for (let attempt=0;attempt<2;attempt++) {
@@ -13,7 +13,7 @@ export function createTelegramSender({fetchImpl=(...args)=>fetch(...args),clock=
       lastAttempt.set(key,clock());
       const res=await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`,{
         method:'POST',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true}}),
+        body:JSON.stringify({chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true},disable_notification:silent}),
       });
       const body=await res.json();
       if (res.ok && body.ok===true) return body.result;

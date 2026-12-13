@@ -90,17 +90,14 @@ export async function run() {
   const token = process.env.TELEGRAM_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   const dryRun = process.argv.includes('--dry-run');
   if (!dryRun && (!token || !chat)) throw new Error('Faltan TELEGRAM_TOKEN / TELEGRAM_CHAT_ID');
-  const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || process.argv.includes('--force');
-  if (!dryRun && !manual && isQuietHour(Date.now())) {
-    console.log('Horario de silencio (21–09 ART): no se envía nada; lo hace la próxima corrida.');
-    return { alertsSent: 0, checked: 0, summarySent: false, healthy: true, errors: [], quiet: true };
-  }
+  const silent = isQuietHour(Date.now());
+  if (silent) console.log('Horario de silencio (21–09 ART): los mensajes se envían sin notificación.');
   if (!process.env.TWELVEDATA_API_KEY) console.warn('Sin TWELVEDATA_API_KEY: solo se revisan cripto.');
   const state = loadState();
   const result = await scanMarkets({
     state,
     persist: dryRun ? () => {} : saveState,
-    send: dryRun ? async text => console.log('[SIMULADO]\n' + text + '\n') : text => sendTelegram(token, chat, text),
+    send: dryRun ? async text => console.log('[SIMULADO]\n' + text + '\n') : text => sendTelegram(token, chat, text, { silent }),
     stockKey: process.env.TWELVEDATA_API_KEY,
   });
   if (!dryRun) saveState(state);

@@ -46,12 +46,12 @@ Se configuran en [config.mjs](config.mjs).
 
 ## Horario
 
-El GitHub Action está programado a las 10:17 ART, con respaldos a las 11:47, 14:17 y 17:17. GitHub suele demorar el cron varias horas. La primera corrida que cae entre las 09:00 y las 21:00 ART envía los avisos; las otras no hacen nada. Si GitHub larga una corrida entre las 21:00 y las 09:00, no envía nada y los avisos llegan con la próxima a la mañana. A las 10:17 ya cerraron la vela diaria cripto (00:00 UTC) y la de Nueva York del día anterior.
+El GitHub Action está programado a las 10:17 ART, con respaldos a las 11:47, 14:17 y 17:17. GitHub suele demorar el cron varias horas. La primera corrida envía los avisos; las otras no hacen nada. Si GitHub larga la corrida entre las 21:00 y las 09:00 ART, los mensajes llegan en silencio (sin sonido ni notificación) y los ves a la mañana. A las 10:17 ya cerraron la vela diaria cripto (00:00 UTC) y la de Nueva York del día anterior.
 
 - **Semanal de acciones**: se revisa el sábado, después del cierre del viernes.
 - **Semanal cripto y resumen**: se revisan el lunes.
-- **Recuperación**: si una corrida falla, se recuperan cierres de hasta 72 h (`MAX_ALERT_DELAY_MINUTES`).
-- **Prueba manual**: botón "Run workflow" en Actions; ignora el horario de silencio.
+- **Recuperación**: si una corrida falla, se recuperan cierres de hasta 7 días (`MAX_ALERT_DELAY_MINUTES`).
+- **Prueba manual**: botón "Run workflow" en Actions.
 
 ## Uso
 

@@ -2,9 +2,9 @@ name: Scan crypto & stock signals
 
 on:
   schedule:
-    # 13:17 UTC = 10:17 ART. GitHub suele demorar el cron entre 4 y 14 h, así que hay
-    # corridas de respaldo. La primera que cae fuera del silencio (21–09 ART) hace el
-    # trabajo; las demás ven el cierre ya revisado y no piden datos ni envían nada.
+    # 13:17 UTC = 10:17 ART, con respaldos. GitHub suele demorar el cron entre 4 y 17 h.
+    # La primera corrida hace el trabajo; las demás ven el cierre ya revisado y no piden
+    # datos ni envían nada. Entre las 21 y las 09 ART los mensajes llegan sin notificación.
     # Semanal de acciones: sábado. Semanal cripto y resumen: lunes.
     - cron: "17 13 * * *"
     - cron: "47 14 * * *"

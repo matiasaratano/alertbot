@@ -5,7 +5,7 @@ import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummar
 import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
 import { latestCryptoClose, latestStockClose, stockBarTimes, stockWeekTimes } from './market-calendar.mjs';
-import { sendTelegram } from './telegram.mjs';
+import { sendTelegram, createTelegramSender } from './telegram.mjs';
 import { TF_MS, isQuietHour } from './config.mjs';
 
 const DAY = TF_MS['1d'];
@@ -259,6 +259,12 @@ test('Telegram requires ok=true even with HTTP 200', async () => {
   } finally { globalThis.fetch = oldFetch; }
 });
 
+test('Telegram sends silently when asked', async () => {
+  const bodies = [];
+  const send = createTelegramSender({ fetchImpl: async (_, o) => { bodies.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ ok: true, result: 1 }) }; }, sleep: async () => {} });
+  await send('t', '1', 'a'); await send('t', '1', 'b', { silent: true });
+  assert.deepEqual(bodies.map(b => b.disable_notification), [false, true]);
+});
 test('quiet hours: 21–09 ART', () => {
   const at = iso => isQuietHour(Date.parse(iso));
   assert.equal(at('2026-12-08T03:03:00Z'), true);  // 00:03 ART
