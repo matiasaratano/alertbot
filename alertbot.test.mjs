@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rsiWilder, crossEvents, findPivots } from './indicators.mjs';
-import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence, priority, score } from './signals.mjs';
+import { rsiWilder, crossEvents, findPivots, linreg } from './indicators.mjs';
+import { divergenceEvents, buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence, priority, score } from './signals.mjs';
 import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
 import { latestCryptoClose, latestStockClose, stockBarTimes, stockWeekTimes } from './market-calendar.mjs';
@@ -272,4 +272,32 @@ test('quiet hours: 21–09 ART', () => {
   assert.equal(at('2026-12-08T11:59:00Z'), true);  // 08:59 ART
   assert.equal(at('2026-12-08T12:00:00Z'), false); // 09:00 ART
   assert.equal(at('2026-12-08T23:59:00Z'), false); // 20:59 ART
+});
+
+test('linreg matches ta.linreg at offset 0', () => {
+  assert.deepEqual(linreg([2, 4, 6], 3), [null, null, 6]);
+  assert.ok(Math.abs(linreg([1, 2, 3, 4, 10], 3)[4] - 55 / 6) < 1e-9);
+});
+test('standalone divergences: RSI and momentum, confirmed pivotLen bars after the low', () => {
+  // Dos mínimos de precio (idx 6 y 16), el segundo más bajo. Oscilador más alto en el segundo.
+  const low = [9, 8, 7, 6, 5, 4, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7];
+  const high = low.map(x => x + 1);
+  const osc = low.map((_, i) => i === 6 ? 10 : i === 16 ? 20 : 50);
+  const ev = divergenceEvents({ high, low }, osc, osc, { pivotLen: 5, rangeMin: 5, rangeMax: 60 });
+  const bull = ev.filter(e => e.signal.endsWith('_bull')).map(e => [e.signal, e.prevIdx, e.pivotIdx, e.idx]);
+  // Con el mismo oscilador para RSI y momentum aparecen las dos.
+  assert.deepEqual(bull, [['div_rsi_bull', 6, 16, 21], ['div_mom_bull', 6, 16, 21]]);
+  // Sin la vela 21 todavía no se conoce.
+  assert.equal(divergenceEvents({ high: high.slice(0, 21), low: low.slice(0, 21) }, osc, osc, { pivotLen: 5, rangeMin: 5, rangeMax: 60 })
+    .filter(e => e.signal === 'div_rsi_bull').length, 0);
+});
+test('standalone divergence message, score and priority', () => {
+  const e = { signal: 'div_mom_bull', rsi: 38, price: 100, emas: {}, confirmedTime: NOW,
+    divergence: { prevTime: Date.parse('2026-11-01T00:00:00Z'), pivotTime: Date.parse('2026-11-14T00:00:00Z') } };
+  assert.equal(score('1d', e), 3);
+  assert.equal(priority('1d', e), 'divergence');
+  assert.equal(priority('1d', { ...e, signal: 'div_rsi_bear' }), 'summary');
+  const text = signalMessage('BTCUSD', '1d', e, NOW);
+  assert.match(text, /^〽️ <b>3\/10<\/b> · <b>BTCUSD<\/b> · diario · divergencia de momentum alcista/);
+  assert.match(text, /Mínimo del 14\/11 más bajo que el del 1\/11, pero el momentum no/);
 });

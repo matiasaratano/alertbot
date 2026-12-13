@@ -52,3 +52,30 @@ export function findPivots(values, left, right) {
   }
   return { highs, lows };
 }
+
+// ta.linreg(src, length, 0): valor de la recta de mínimos cuadrados en la última vela.
+export function linreg(values, length) {
+  const out = new Array(values.length).fill(null);
+  const xMean = (length - 1) / 2;
+  let sxx = 0; for (let x = 0; x < length; x++) sxx += (x - xMean) ** 2;
+  for (let i = length - 1; i < values.length; i++) {
+    const win = values.slice(i - length + 1, i + 1);
+    if (win.some(v => v == null)) continue;
+    const yMean = win.reduce((a, b) => a + b, 0) / length;
+    let sxy = 0; win.forEach((y, x) => { sxy += (x - xMean) * (y - yMean); });
+    out[i] = yMean + (sxy / sxx) * (length - 1 - xMean);
+  }
+  return out;
+}
+
+// Histograma del Squeeze Momentum (LazyBear / v4):
+// linreg(close − promedio(promedio(máximo, mínimo de N velas), SMA(close, N)), N).
+export function squeezeMomentum({ close, high, low }, length = 20) {
+  const src = close.map((c, i) => {
+    if (i < length - 1) return null;
+    let hi = -Infinity, lo = Infinity, sum = 0;
+    for (let k = i - length + 1; k <= i; k++) { hi = Math.max(hi, high[k]); lo = Math.min(lo, low[k]); sum += close[k]; }
+    return c - ((hi + lo) / 2 + sum / length) / 2;
+  });
+  return linreg(src, length);
+}

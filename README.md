@@ -1,6 +1,6 @@
 # Alertbot: avisos RSI diarios y semanales por Telegram
 
-Revisa una vez por día velas **diarias y semanales** de 4 cripto (Kraken) y 25 acciones/ETFs (Twelve Data). Avisa cuando el RSI(14) marca un evento. Sirve para fijarse en un activo y analizarlo por tu cuenta; no es una señal para operar.
+Revisa una vez por día velas **diarias y semanales** de 4 cripto (Kraken) y 25 acciones/ETFs (Twelve Data). Avisa cuando el RSI(14) cruza un nivel o cuando aparece una divergencia (RSI o momentum). Sirve para fijarse en un activo y analizarlo por tu cuenta; no es una señal para operar.
 
 ## Avisos
 
@@ -16,8 +16,9 @@ Cada aviso trae un **puntaje del 1 al 10**. Lo que más pesa es el marco (semana
 | 🟢 5 | ▲ semanal sin dato de EMA200 (cripto) | Aviso |
 | 🟢 4 | ▲ diario + EMA200 subiendo | Aviso |
 | 🟢 3 / 🔵 3 | ▲ diario con EMA200 bajando / sobreventa extrema semanal | Aviso |
+| ⭐ 3 / 〽️ 3 | Divergencia alcista suelta, sin cruce: RSI (⭐) o momentum (〽️) | Aviso |
 | 🔵 2 / 🟢 2 | Sobreventa extrema diaria ("en observación") / ▲ semanal con EMA200 bajando (⚠️) | Aviso |
-| 🟠 🔴 1 | Sale de sobrecompra (70) / sobrecompra extrema (80) | Solo en el resumen semanal |
+| 🟠 🔴 ⭐ 〽️ 1 | Sale de sobrecompra (70) / sobrecompra extrema (80) / divergencias bajistas | Solo en el resumen semanal |
 
 Colores: ▲ / 🟢 = RSI cruza 30 hacia arriba · 🔵 = RSI baja de 20 · 🟠 = RSI cruza 70 hacia abajo · 🔴 = RSI supera 80 · 🔥 = puntaje 7 o más.
 
@@ -28,10 +29,12 @@ Prioridades tomadas de un estudio sobre 15 años de datos diarios de los 28 acti
 - **▲ semanal con la EMA200 bajando** siguió cayendo; llega con un aviso ⚠️.
 - **El ● azul solo** siguió cayendo en promedio, por eso queda "en observación".
 - **Las señales bajistas** no anticiparon caídas en estos activos, por eso van solo al resumen.
+- **Las divergencias sueltas** (sin cruce de nivel), de RSI o de momentum, no anticiparon nada: mediana cercana a 0 y ~48% de aciertos. Se avisan igual como recordatorio para mirar el gráfico, con puntaje 3. La divergencia que sí sumó es la que acompaña a un ▲ (la ⭐ dentro del aviso).
 
 Hay sesgo de supervivencia (los activos se eligieron hoy) y las muestras semanales son chicas.
 
-- ⭐ **Divergencia**: el extremo de precio de las últimas 10 velas es más bajo (o más alto) que el pivot anterior y el RSI no lo acompaña. Solo usa velas cerradas.
+- ⭐ **Divergencia en un cruce**: el extremo de precio de las últimas 10 velas es más bajo (o más alto) que el pivot anterior y el RSI no lo acompaña. Solo usa velas cerradas.
+- ⭐ / 〽️ **Divergencia suelta**: entre dos mínimos (o máximos) consecutivos confirmados, a 5–60 velas de distancia. RSI: pivots del precio. Momentum: pivots del histograma Squeeze Momentum, igual que el "Div" del indicador de TradingView. Se conoce 5 velas después del extremo, que es cuando llega el aviso. Si ya llegó como ⭐ en un cruce, no se repite.
 - **Formato breve**: evento, prioridad si corresponde, una frase de tendencia (distancia a la EMA200 y si sube o baja), cierre con precio y link a TradingView. 📍 marca que el precio está a menos de 3% de la EMA200. Sin historial para la EMA200 (semanal cripto) usa la EMA50, así que en ese caso el ▲ semanal solo es 🔥 si trae ⭐.
 - Cada cruce se avisa una sola vez.
 

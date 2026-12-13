@@ -1,4 +1,4 @@
-import { rsiWilder, crossEvents, ema, findPivots } from './indicators.mjs';
+import { rsiWilder, crossEvents, ema, findPivots, squeezeMomentum } from './indicators.mjs';
 import { RSI, DIVERGENCE, EMA_LENGTHS, EMA_SLOPE_BARS, EMA_NEAR_PCT, CRYPTO_SYMBOLS } from './config.mjs';
 
 // Tipos de aviso. `side` indica qué divergencia refuerza la señal.
@@ -7,7 +7,36 @@ export const SIGNAL_TYPES = {
   rsi_sell: { side: 'bear', icon: '🟠', title: 'RSI sale de sobrecompra', short: 'sale de sobrecompra' },
   rsi_extreme_low: { side: 'bull', icon: '🔵', title: 'RSI en sobreventa extrema', short: 'sobreventa extrema' },
   rsi_extreme_high: { side: 'bear', icon: '🔴', title: 'RSI en sobrecompra extrema', short: 'sobrecompra extrema' },
+  // Divergencias sueltas (sin cruce de nivel), confirmadas `pivotLen` velas después del extremo.
+  div_rsi_bull: { side: 'bull', icon: '⭐', title: 'Divergencia RSI alcista', short: 'divergencia RSI alcista', div: 'rsi' },
+  div_rsi_bear: { side: 'bear', icon: '⭐', title: 'Divergencia RSI bajista', short: 'divergencia RSI bajista', div: 'rsi' },
+  div_mom_bull: { side: 'bull', icon: '〽️', title: 'Divergencia de momentum alcista', short: 'divergencia de momentum alcista', div: 'mom' },
+  div_mom_bear: { side: 'bear', icon: '〽️', title: 'Divergencia de momentum bajista', short: 'divergencia de momentum bajista', div: 'mom' },
 };
+
+// Divergencias clásicas entre dos pivots consecutivos, igual que el panel del indicador de TradingView:
+//   RSI:      pivots del precio; alcista = mínimo más bajo con RSI más alto.
+//   Momentum: pivots del histograma Squeeze Momentum; alcista = pivot más alto con precio más bajo.
+// Se conocen `pivotLen` velas después del extremo, que es cuando se avisan.
+export function divergenceEvents({ high, low }, rsi, mom, d = DIVERGENCE) {
+  const out = [];
+  const scan = (pivots, signal, isBull, osc) => {
+    for (let k = 1; k < pivots.length; k++) {
+      const a = pivots[k - 1].idx, b = pivots[k].idx, gap = b - a;
+      if (gap < d.rangeMin || gap > d.rangeMax || osc[a] == null || osc[b] == null) continue;
+      const price = isBull ? low : high;
+      const diverges = isBull ? price[b] < price[a] && osc[b] > osc[a] : price[b] > price[a] && osc[b] < osc[a];
+      if (diverges) out.push({ signal, idx: b + d.pivotLen, pivotIdx: b, prevIdx: a });
+    }
+  };
+  const pl = findPivots(low, d.pivotLen, d.pivotLen).lows, ph = findPivots(high, d.pivotLen, d.pivotLen).highs;
+  scan(pl, 'div_rsi_bull', true, rsi);
+  scan(ph, 'div_rsi_bear', false, rsi);
+  const mp = findPivots(mom, d.pivotLen, d.pivotLen);
+  scan(mp.lows, 'div_mom_bull', true, mom);
+  scan(mp.highs, 'div_mom_bear', false, mom);
+  return out.filter(e => e.idx < low.length);
+}
 
 export function buildSignals(candles, p = RSI, d = DIVERGENCE) {
   const { close, high, low } = candles;
@@ -37,6 +66,21 @@ export function buildSignals(candles, p = RSI, d = DIVERGENCE) {
       });
     }
   }
+  const mom = squeezeMomentum(candles);
+  for (const dv of divergenceEvents(candles, rsi, mom, d)) {
+    const i = dv.idx;
+    // Si un cruce ya trajo esta divergencia RSI como ⭐ (mismo pivot anterior), no se repite.
+    if (SIGNAL_TYPES[dv.signal].div === 'rsi' && out.some(e => e.divergence && !SIGNAL_TYPES[e.signal].div
+      && SIGNAL_TYPES[e.signal].side === SIGNAL_TYPES[dv.signal].side
+      && e.divergence.prevTime === candles.openTime[dv.prevIdx] && e.idx <= i)) continue;
+    out.push({
+      signal: dv.signal, idx: i, rsi: rsi[i], previousRsi: rsi[i - 1], price: close[i],
+      emas: emaContext(i), confirmedTime: candles.closeTime[i],
+      divergence: { prevTime: candles.openTime[dv.prevIdx], pivotTime: candles.openTime[dv.pivotIdx] },
+      momentum: mom[i],
+    });
+  }
+  out.sort((a, b) => a.idx - b.idx);
   return { events: out, lastRsi: rsi.at(-1), lastEmas: emaContext(close.length - 1) };
 }
 
@@ -66,10 +110,13 @@ export function divergenceAt(i, side, { high, low, rsi, pivots }, d = DIVERGENCE
 //   5  ▲ semanal sin dato de EMA200 (cripto)
 //   4  ▲ diario + EMA200 subiendo
 //   3  ▲ diario + EMA200 bajando · 🔵 sobreventa extrema semanal
+//   3  ⭐/〽️ divergencia alcista suelta (RSI o momentum), sin cruce de nivel
 //   2  🔵 sobreventa extrema diaria · ▲ semanal con EMA200 bajando
 //   1  bajistas (🟠 / 🔴): solo en el resumen
 export function score(tf, e) {
   if (SIGNAL_TYPES[e.signal].side === 'bear') return 1;
+  // Divergencias alcistas sin cruce: en el estudio no anticiparon subas (mediana ≈ 0, ~48% positivas).
+  if (SIGNAL_TYPES[e.signal].div) return 3;
   if (e.signal === 'rsi_extreme_low') return tf === '1w' ? 3 : 2;
   const rising = e.emas?.[200]?.rising, star = Boolean(e.divergence);
   if (tf === '1w') {
@@ -84,11 +131,13 @@ export function score(tf, e) {
 //   strong  7–10: aviso destacado con 🔥
 //   watch   🔵 sobreventa extrema: suele seguir cayendo; queda en observación
 //   weak    ▲ semanal con EMA200 bajando: históricamente siguió cayendo
+//   divergence  divergencia alcista suelta: recordatorio para mirar el gráfico
 //   summary bajistas: no anticiparon caídas; solo van al resumen semanal
 //   normal  el resto
 export function priority(tf, e) {
   if (SIGNAL_TYPES[e.signal].side === 'bear') return 'summary';
   if (e.signal === 'rsi_extreme_low') return 'watch';
+  if (SIGNAL_TYPES[e.signal].div) return 'divergence';
   if (score(tf, e) >= 7) return 'strong';
   if (tf === '1w' && e.emas?.[200]?.rising === false) return 'weak';
   return 'normal';
@@ -115,6 +164,8 @@ const fmtDate = (ms, withTime = true) => new Date(ms).toLocaleString('es-AR', {
   timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23', day: '2-digit', month: '2-digit',
   ...(withTime ? { year: 'numeric', hour: '2-digit', minute: '2-digit' } : {}),
 });
+// Fecha de una vela por su apertura, en UTC (en hora argentina la vela cripto de las 00:00 UTC caería el día anterior).
+const fmtBar = ms => new Date(ms).toLocaleDateString('es-AR', { timeZone: 'UTC', day: '2-digit', month: '2-digit' });
 export const isCrypto = symbol => CRYPTO_SYMBOLS.includes(symbol);
 export function chartLink(symbol, tf) {
   const tv = isCrypto(symbol) ? `KRAKEN:${symbol}` : symbol;
@@ -140,7 +191,10 @@ export function signalMessage(symbol, tf, e, now) {
   } else if (level === 'weak') {
     lines.push('⚠️ Contra la tendencia: históricamente estos rebotes semanales siguieron cayendo.');
   }
-  if (e.divergence && level !== 'strong') {
+  if (level === 'divergence') {
+    const what = type.div === 'rsi' ? 'el RSI' : 'el momentum';
+    lines.push(`Mínimo del ${fmtBar(e.divergence.pivotTime)} más bajo que el del ${fmtBar(e.divergence.prevTime)}, pero ${what} no. Sola no anticipó subas: vale si después llega un ▲.`);
+  } else if (e.divergence && level !== 'strong') {
     lines.push(type.side === 'bull'
       ? '⭐ Divergencia alcista: el precio hizo un mínimo más bajo, pero el RSI no.'
       : '⭐ Divergencia bajista: el precio hizo un máximo más alto, pero el RSI no.');
@@ -225,6 +279,7 @@ export function weeklySummary(state, symbols, now) {
   lines.push(...(highRest.length ? highRest.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
   lines.push('', '<b>Cómo leerlo</b>',
     '🔥 7–10 señal fuerte · 🟢 2–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
+    '⭐ divergencia RSI · 〽️ divergencia de momentum (sueltas: 3 alcista, 1 bajista)',
     '10 = ▲ semanal + EMA200 subiendo + ⭐ · 8 = ▲ diario + ⭐ + EMA200 subiendo',
     `Zonas: 🔵 ≤${RSI.extremeLow} · 🔴 ≥${RSI.extremeHigh} · <b>negrita</b> ≤${RSI.oversold} o ≥${RSI.overbought} · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
   return lines.join('\n');
