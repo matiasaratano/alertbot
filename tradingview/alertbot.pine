@@ -1,8 +1,7 @@
 //@version=6
-indicator("Alertbot · Momentum + RSI + EMA200", shorttitle="Alertbot", overlay=false, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("Alertbot · WaveTrend + RSI + EMA200", shorttitle="Alertbot", overlay=false, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
-// Base: el SQZMOM + RSI v4 (histograma, squeeze y divergencias de momentum).
-// Agrega lo que resultó útil en el bot de Telegram, con las mismas reglas:
+// Mismas reglas que el bot de Telegram, para que lo que llega se vea igual en el gráfico:
 //   Precio · eventos RSI al cierre de la vela (sin texto BUY/SELL):
 //     ▲ verde   sale de sobreventa (RSI cruza 30 hacia arriba)
 //     ▼ naranja sale de sobrecompra (RSI cruza 70 hacia abajo)
@@ -10,14 +9,16 @@ indicator("Alertbot · Momentum + RSI + EMA200", shorttitle="Alertbot", overlay=
 //     ● rojo    sobrecompra extrema (RSI supera 80)
 //     ★         el evento viene con divergencia RSI (la misma ⭐ de Telegram)
 //   Precio · EMA50 y EMA200; la EMA200 es verde si sube y roja si baja.
-//   Panel  · histograma de momentum, puntos de squeeze y divergencias de momentum.
-//            La etiqueta "Div" aparece en la vela en que la divergencia se conoce
+//     ⭐ Div    divergencia RSI suelta (dos mínimos/máximos de precio seguidos)
+//   Panel  · WaveTrend como el Oráculo (olas wt1/wt2, niveles ±60) y divergencias
+//            de momentum 〽️ entre valles negativos / picos positivos de wt2.
+//            La etiqueta aparece en la vela en que la divergencia se conoce
 //            (pivotLen velas después del extremo); la línea une los dos extremos.
 //   Tabla  · RSI del marco y semanal, distancia a la EMA200 y una frase de tendencia.
 // Son puntos para revisar el activo, no entradas.
 
 string G_RSI = "1 · Eventos RSI"
-string G_MOM = "2 · Squeeze Momentum"
+string G_MOM = "2 · WaveTrend"
 string G_DIV = "3 · Divergencias"
 string G_EMA = "4 · Medias y tabla"
 
@@ -29,16 +30,18 @@ float exHigh = input.float(80, "Sobrecompra extrema", minval=51, maxval=99, grou
 bool showEvents = input.bool(true, "Mostrar eventos en el precio", group=G_RSI)
 bool onlyStar = input.bool(false, "Solo eventos con ★", group=G_RSI, tooltip="Oculta los eventos sin divergencia. Útil en marcos chicos, donde hay muchos cruces.")
 
-int bbLen = input.int(20, "BB Length", minval=1, group=G_MOM)
-float bbMult = input.float(2.0, "BB Mult", minval=0.1, group=G_MOM)
-int kcLen = input.int(20, "KC Length", minval=1, group=G_MOM)
-float kcMult = input.float(1.5, "KC Mult", minval=0.1, group=G_MOM)
+int wtChLen = input.int(9, "WT: largo del canal", minval=1, group=G_MOM)
+int wtAvgLen = input.int(12, "WT: largo del promedio", minval=1, group=G_MOM)
+int wtMaLen = input.int(3, "WT: media de la señal", minval=1, group=G_MOM)
+float wtOb = input.float(60, "WT: sobrecompra", group=G_MOM)
+float wtOs = input.float(-60, "WT: sobreventa", group=G_MOM)
 
 int pivotLen = input.int(5, "Velas a cada lado del pivot", minval=1, maxval=20, group=G_DIV)
 int minRange = input.int(5, "Mínimo de velas entre extremos", minval=1, maxval=500, group=G_DIV)
 int maxRange = input.int(60, "Máximo de velas entre extremos", minval=2, maxval=500, group=G_DIV)
 int starLookback = input.int(10, "★: extremo de las últimas N velas", minval=1, maxval=100, group=G_DIV)
-bool showMomDiv = input.bool(true, "Divergencias de momentum en el panel", group=G_DIV)
+bool showMomDiv = input.bool(true, "〽️ Divergencias de momentum en el panel", group=G_DIV)
+bool showRsiDiv = input.bool(true, "⭐ Divergencias RSI sueltas en el precio", group=G_DIV)
 
 int emaFast = input.int(50, "EMA corta", minval=2, group=G_EMA)
 int emaSlow = input.int(200, "EMA larga", minval=2, group=G_EMA)
@@ -52,23 +55,22 @@ if barstate.isfirst and minRange > maxRange
 
 int pivotBar = bar_index - pivotLen
 
-// ── Squeeze Momentum (igual que el v4) ───────────────────────────
-float basis = ta.sma(close, bbLen)
-float dev = bbMult * ta.stdev(close, bbLen)
-float kcMa = ta.sma(close, kcLen)
-float kcRange = ta.sma(ta.tr, kcLen)
-bool sqzOn = basis - dev > kcMa - kcRange * kcMult and basis + dev < kcMa + kcRange * kcMult
-bool sqzOff = basis - dev < kcMa - kcRange * kcMult and basis + dev > kcMa + kcRange * kcMult
-float val = ta.linreg(close - math.avg(math.avg(ta.highest(high, kcLen), ta.lowest(low, kcLen)), ta.sma(close, kcLen)), kcLen, 0)
-
-color histColor = val > 0 ? (val > val[1] ? color.lime : color.green) : (val < val[1] ? color.red : color.maroon)
-plot(val, "Histograma momentum", style=plot.style_histogram, linewidth=4, color=histColor)
-plot(0, "Squeeze: gris comprimido / azul liberado", style=plot.style_cross, linewidth=2, color=sqzOn ? color.gray : sqzOff ? color.blue : color.black)
+// ── WaveTrend (igual que el Oráculo) ─────────────────────────────
+float wtEsa = ta.ema(hlc3, wtChLen)
+float wtDev = ta.ema(math.abs(hlc3 - wtEsa), wtChLen)
+float wt1 = ta.ema((hlc3 - wtEsa) / (0.015 * wtDev), wtAvgLen)
+float wt2 = ta.sma(wt1, wtMaLen)
+plot(wt1, "WT ola 1", color=wt1 >= 0 ? color.new(#4caf50, 25) : color.new(#f23645, 25), style=plot.style_area)
+plot(wt2, "WT ola 2", color=wt2 >= 0 ? color.new(#1b5e20, 40) : color.new(#801922, 40), style=plot.style_area)
+hline(wtOb, "WT sobrecompra", color=color.new(color.green, 30))
 hline(0, "Cero", color=color.new(color.white, 50), linestyle=hline.style_dotted)
+hline(wtOs, "WT sobreventa", color=color.new(color.red, 30))
 
-// ── Divergencias de momentum (pivots del histograma, como el v4) ──
-float momPH = ta.pivothigh(val, pivotLen, pivotLen)
-float momPL = ta.pivotlow(val, pivotLen, pivotLen)
+// ── 〽️ Divergencias de momentum (pivots de wt2, como el bot y el Oráculo "Original v9") ──
+// Alcista: valle de wt2 más alto que el anterior con precio más bajo, ambos valles negativos.
+// Bajista: pico más bajo con precio más alto, ambos picos positivos.
+float momPH = ta.pivothigh(wt2, pivotLen, pivotLen)
+float momPL = ta.pivotlow(wt2, pivotLen, pivotLen)
 var float lastMH = na
 var float lastMHPrice = na
 var int lastMHBar = na
@@ -79,7 +81,7 @@ var int lastMLBar = na
 bool momBearDiv = false
 if barstate.isconfirmed and not na(momPH)
     int gap = pivotBar - lastMHBar
-    momBearDiv := not na(lastMH) and momPH < lastMH and high[pivotLen] > lastMHPrice and gap >= minRange and gap <= maxRange
+    momBearDiv := not na(lastMH) and momPH < lastMH and momPH > 0 and lastMH > 0 and high[pivotLen] > lastMHPrice and gap >= minRange and gap <= maxRange
     if momBearDiv and showMomDiv
         line.new(lastMHBar, lastMH, pivotBar, momPH, width=2, color=color.red)
     lastMH := momPH
@@ -89,15 +91,15 @@ if barstate.isconfirmed and not na(momPH)
 bool momBullDiv = false
 if barstate.isconfirmed and not na(momPL)
     int gap = pivotBar - lastMLBar
-    momBullDiv := not na(lastML) and momPL > lastML and low[pivotLen] < lastMLPrice and gap >= minRange and gap <= maxRange
+    momBullDiv := not na(lastML) and momPL > lastML and momPL < 0 and lastML < 0 and low[pivotLen] < lastMLPrice and gap >= minRange and gap <= maxRange
     if momBullDiv and showMomDiv
         line.new(lastMLBar, lastML, pivotBar, momPL, width=2, color=color.lime)
     lastML := momPL
     lastMLPrice := low[pivotLen]
     lastMLBar := pivotBar
 
-plotshape(showMomDiv and momBullDiv ? val : na, "Divergencia momentum alcista", style=shape.labelup, location=location.absolute, color=color.lime, text="Div", textcolor=color.black, size=size.tiny)
-plotshape(showMomDiv and momBearDiv ? val : na, "Divergencia momentum bajista", style=shape.labeldown, location=location.absolute, color=color.red, text="Div", textcolor=color.white, size=size.tiny)
+plotshape(showMomDiv and momBullDiv ? wt2 : na, "〽️ Divergencia momentum alcista", style=shape.labelup, location=location.absolute, color=color.lime, text="〽️", textcolor=color.black, size=size.tiny)
+plotshape(showMomDiv and momBearDiv ? wt2 : na, "〽️ Divergencia momentum bajista", style=shape.labeldown, location=location.absolute, color=color.red, text="〽️", textcolor=color.white, size=size.tiny)
 
 // ── Eventos RSI al cierre (mismas reglas que el bot) ─────────────
 float rsi = ta.rsi(close, rsiLen)
@@ -121,6 +123,26 @@ var array<float> phPrice = array.new<float>()
 var array<float> phRsi = array.new<float>()
 float pricePL = ta.pivotlow(low, pivotLen, pivotLen)
 float pricePH = ta.pivothigh(high, pivotLen, pivotLen)
+// ⭐ Divergencia RSI suelta: el pivot nuevo contra el anterior (misma regla que el bot).
+bool rsiBullDiv = false
+bool rsiBearDiv = false
+if barstate.isconfirmed and not na(pricePL)
+    int n = array.size(plBars)
+    if n > 0
+        int gap = pivotBar - array.get(plBars, n - 1)
+        rsiBullDiv := gap >= minRange and gap <= maxRange and pricePL < array.get(plPrice, n - 1) and rsi[pivotLen] > array.get(plRsi, n - 1)
+        if rsiBullDiv and showRsiDiv
+            line.new(array.get(plBars, n - 1), array.get(plPrice, n - 1), pivotBar, pricePL, width=2, color=color.aqua, force_overlay=true)
+if barstate.isconfirmed and not na(pricePH)
+    int n = array.size(phBars)
+    if n > 0
+        int gap = pivotBar - array.get(phBars, n - 1)
+        rsiBearDiv := gap >= minRange and gap <= maxRange and pricePH > array.get(phPrice, n - 1) and rsi[pivotLen] < array.get(phRsi, n - 1)
+        if rsiBearDiv and showRsiDiv
+            line.new(array.get(phBars, n - 1), array.get(phPrice, n - 1), pivotBar, pricePH, width=2, color=color.fuchsia, force_overlay=true)
+plotshape(showRsiDiv and rsiBullDiv, "⭐ Divergencia RSI alcista", style=shape.labelup, location=location.belowbar, color=color.new(color.aqua, 20), text="⭐ Div", textcolor=color.black, size=size.tiny, force_overlay=true)
+plotshape(showRsiDiv and rsiBearDiv, "⭐ Divergencia RSI bajista", style=shape.labeldown, location=location.abovebar, color=color.new(color.fuchsia, 20), text="⭐ Div", textcolor=color.white, size=size.tiny, force_overlay=true)
+
 if barstate.isconfirmed and not na(pricePL)
     array.push(plBars, pivotBar)
     array.push(plPrice, pricePL)
@@ -201,14 +223,14 @@ float ctxRsi = rsi[ix]
 float ctxPct = (close[ix] / emaS[ix] - 1) * 100
 bool ctxRising = emaS[ix] > emaS[ix + slopeBars]
 bool hasSlow = bar_index >= emaSlow + slopeBars
-float ctxVal = val[ix]
-float ctxValPrev = val[ix + 1]
+float ctxVal = wt2[ix]
+float ctxValPrev = wt2[ix + 1]
 
 var table ctx = table.new(position.top_right, 1, 4, bgcolor=color.new(color.black, 25))
 if barstate.islast and showTable
     string rsiCell = "RSI " + timeframe.period + ": " + str.tostring(ctxRsi, "#.0") + (showWeekly ? " · semanal: " + str.tostring(rsiWeekly, "#.0") : "")
     string emaCell = hasSlow ? "EMA" + str.tostring(emaSlow) + ": " + (ctxPct >= 0 ? "+" : "−") + str.tostring(math.abs(ctxPct), "#.0") + "% " + (ctxRising ? "↗" : "↘") : "EMA" + str.tostring(emaSlow) + ": sin historial"
-    string momCell = "Momentum " + (ctxVal >= 0 ? "positivo" : "negativo") + (ctxVal > ctxValPrev ? ", subiendo" : ", bajando") + (sqzOn[ix] ? " · comprimido" : "")
+    string momCell = "WaveTrend " + str.tostring(ctxVal, "#") + (ctxVal > ctxValPrev ? ", subiendo" : ", bajando") + (ctxVal <= wtOs ? " · sobreventa" : ctxVal >= wtOb ? " · sobrecompra" : "")
     table.cell(ctx, 0, 0, rsiCell, text_color=rsiColor(ctxRsi), text_size=size.small, text_halign=text.align_left)
     table.cell(ctx, 0, 1, emaCell, text_color=color.white, text_size=size.small, text_halign=text.align_left)
     table.cell(ctx, 0, 2, momCell, text_color=ctxVal > ctxValPrev ? color.lime : color.orange, text_size=size.small, text_halign=text.align_left)
@@ -220,5 +242,7 @@ alertcondition(exitOverbought, "▼ Sale de sobrecompra", "{{ticker}} {{interval
 alertcondition(enterExtremeLow, "● Sobreventa extrema", "{{ticker}} {{interval}}: RSI en sobreventa extrema")
 alertcondition(enterExtremeHigh, "● Sobrecompra extrema", "{{ticker}} {{interval}}: RSI en sobrecompra extrema")
 alertcondition(bullStar or bearStar, "★ Evento con divergencia RSI", "{{ticker}} {{interval}}: evento RSI con divergencia")
-alertcondition(momBullDiv, "Divergencia momentum alcista", "{{ticker}} {{interval}}: divergencia alcista de momentum confirmada")
-alertcondition(momBearDiv, "Divergencia momentum bajista", "{{ticker}} {{interval}}: divergencia bajista de momentum confirmada")
+alertcondition(rsiBullDiv, "⭐ Divergencia RSI alcista", "{{ticker}} {{interval}}: divergencia RSI alcista confirmada")
+alertcondition(rsiBearDiv, "⭐ Divergencia RSI bajista", "{{ticker}} {{interval}}: divergencia RSI bajista confirmada")
+alertcondition(momBullDiv, "〽️ Divergencia momentum alcista", "{{ticker}} {{interval}}: divergencia alcista de momentum confirmada")
+alertcondition(momBearDiv, "〽️ Divergencia momentum bajista", "{{ticker}} {{interval}}: divergencia bajista de momentum confirmada")
