@@ -29,7 +29,8 @@ Prioridades tomadas de un estudio sobre 15 años de datos diarios de los 28 acti
 - **▲ semanal con la EMA200 bajando** siguió cayendo; llega con un aviso ⚠️.
 - **El ● azul solo** siguió cayendo en promedio, por eso queda "en observación".
 - **Las señales bajistas** no anticiparon caídas en estos activos, por eso van solo al resumen.
-- **Las divergencias sueltas** (sin cruce de nivel), de RSI o de momentum, no anticiparon nada: mediana cercana a 0 y ~50% de aciertos. WaveTrend dio apenas mejor que el Squeeze Momentum (en diario de acciones +1% en 20 días, 54%), y en cripto diario fue negativa. Los "puntos grandes" de WaveTrend tampoco aportaron y son muchos (~140 por año en diario), por eso no se avisan. Se avisan igual como recordatorio para mirar el gráfico, con puntaje 3. La divergencia que sí sumó es la que acompaña a un ▲ (la ⭐ dentro del aviso).
+- **Las divergencias sueltas** (sin cruce de nivel), de RSI o de momentum, no anticiparon nada: mediana cercana a 0 y ~50% de aciertos. WaveTrend dio apenas mejor que el Squeeze Momentum (en diario de acciones +1% en 20 días, 54%), y en cripto diario fue negativa. Se avisan igual como recordatorio para mirar el gráfico, con puntaje 3. La divergencia que sí sumó es la que acompaña a un ▲ (la ⭐ dentro del aviso).
+- **Los puntos grandes de WaveTrend** tampoco aportaron y son muchos (~140 por año en diario), por eso no se avisan.
 
 Hay sesgo de supervivencia (los activos se eligieron hoy) y las muestras semanales son chicas.
 
