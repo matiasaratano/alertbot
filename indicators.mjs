@@ -53,29 +53,27 @@ export function findPivots(values, left, right) {
   return { highs, lows };
 }
 
-// ta.linreg(src, length, 0): valor de la recta de mínimos cuadrados en la última vela.
-export function linreg(values, length) {
-  const out = new Array(values.length).fill(null);
-  const xMean = (length - 1) / 2;
-  let sxx = 0; for (let x = 0; x < length; x++) sxx += (x - xMean) ** 2;
-  for (let i = length - 1; i < values.length; i++) {
-    const win = values.slice(i - length + 1, i + 1);
-    if (win.some(v => v == null)) continue;
-    const yMean = win.reduce((a, b) => a + b, 0) / length;
-    let sxy = 0; win.forEach((y, x) => { sxy += (x - xMean) * (y - yMean); });
-    out[i] = yMean + (sxy / sxx) * (length - 1 - xMean);
-  }
-  return out;
-}
-
-// Histograma del Squeeze Momentum (LazyBear / v4):
-// linreg(close − promedio(promedio(máximo, mínimo de N velas), SMA(close, N)), N).
-export function squeezeMomentum({ close, high, low }, length = 20) {
-  const src = close.map((c, i) => {
-    if (i < length - 1) return null;
-    let hi = -Infinity, lo = Infinity, sum = 0;
-    for (let k = i - length + 1; k <= i; k++) { hi = Math.max(hi, high[k]); lo = Math.min(lo, low[k]); sum += close[k]; }
-    return c - ((hi + lo) / 2 + sum / length) / 2;
+// EMA tolerante a huecos: arranca en el primer valor válido.
+function emaNullable(values, length) {
+  let prev = null;
+  return values.map(v => {
+    if (v == null || !Number.isFinite(v)) return prev === null ? null : prev;
+    prev = prev === null ? v : prev + 2 / (length + 1) * (v - prev);
+    return prev;
   });
-  return linreg(src, length);
+}
+// WaveTrend del Oráculo / Cipher B: wt1 = EMA(CI, 12), wt2 = SMA(wt1, 3), con
+// CI = (hlc3 − EMA(hlc3, 9)) / (0.015 · EMA(|hlc3 − EMA|, 9)).
+export function waveTrend({ high, low, close }, chLen = 9, avgLen = 12, maLen = 3) {
+  const hlc3 = close.map((c, i) => (high[i] + low[i] + c) / 3);
+  const esa = emaNullable(hlc3, chLen);
+  const de = emaNullable(hlc3.map((v, i) => Math.abs(v - esa[i])), chLen);
+  const ci = hlc3.map((v, i) => de[i] > 0 ? (v - esa[i]) / (0.015 * de[i]) : null);
+  const wt1 = emaNullable(ci, avgLen);
+  const wt2 = wt1.map((_, i) => {
+    if (i < maLen - 1) return null;
+    const win = wt1.slice(i - maLen + 1, i + 1);
+    return win.some(v => v == null) ? null : win.reduce((a, b) => a + b, 0) / maLen;
+  });
+  return { wt1, wt2 };
 }

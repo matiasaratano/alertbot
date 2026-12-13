@@ -1,4 +1,4 @@
-import { rsiWilder, crossEvents, ema, findPivots, squeezeMomentum } from './indicators.mjs';
+import { rsiWilder, crossEvents, ema, findPivots, waveTrend } from './indicators.mjs';
 import { RSI, DIVERGENCE, EMA_LENGTHS, EMA_SLOPE_BARS, EMA_NEAR_PCT, CRYPTO_SYMBOLS } from './config.mjs';
 
 // Tipos de aviso. `side` indica qué divergencia refuerza la señal.
@@ -14,16 +14,18 @@ export const SIGNAL_TYPES = {
   div_mom_bear: { side: 'bear', icon: '〽️', title: 'Divergencia de momentum bajista', short: 'divergencia de momentum bajista', div: 'mom' },
 };
 
-// Divergencias clásicas entre dos pivots consecutivos, igual que el panel del indicador de TradingView:
+// Divergencias clásicas entre dos pivots consecutivos, como el Oráculo v12 (modo "Original v9"):
 //   RSI:      pivots del precio; alcista = mínimo más bajo con RSI más alto.
-//   Momentum: pivots del histograma Squeeze Momentum; alcista = pivot más alto con precio más bajo.
+//   Momentum: pivots de la ola WaveTrend (wt2); alcista = valle más alto con precio más bajo,
+//             solo entre valles negativos (bajista: entre picos positivos).
 // Se conocen `pivotLen` velas después del extremo, que es cuando se avisan.
 export function divergenceEvents({ high, low }, rsi, mom, d = DIVERGENCE) {
   const out = [];
-  const scan = (pivots, signal, isBull, osc) => {
+  const scan = (pivots, signal, isBull, osc, sameSide = false) => {
     for (let k = 1; k < pivots.length; k++) {
       const a = pivots[k - 1].idx, b = pivots[k].idx, gap = b - a;
       if (gap < d.rangeMin || gap > d.rangeMax || osc[a] == null || osc[b] == null) continue;
+      if (sameSide && (isBull ? osc[a] >= 0 || osc[b] >= 0 : osc[a] <= 0 || osc[b] <= 0)) continue;
       const price = isBull ? low : high;
       const diverges = isBull ? price[b] < price[a] && osc[b] > osc[a] : price[b] > price[a] && osc[b] < osc[a];
       if (diverges) out.push({ signal, idx: b + d.pivotLen, pivotIdx: b, prevIdx: a });
@@ -33,8 +35,8 @@ export function divergenceEvents({ high, low }, rsi, mom, d = DIVERGENCE) {
   scan(pl, 'div_rsi_bull', true, rsi);
   scan(ph, 'div_rsi_bear', false, rsi);
   const mp = findPivots(mom, d.pivotLen, d.pivotLen);
-  scan(mp.lows, 'div_mom_bull', true, mom);
-  scan(mp.highs, 'div_mom_bear', false, mom);
+  scan(mp.lows, 'div_mom_bull', true, mom, true);
+  scan(mp.highs, 'div_mom_bear', false, mom, true);
   return out.filter(e => e.idx < low.length);
 }
 
@@ -66,7 +68,7 @@ export function buildSignals(candles, p = RSI, d = DIVERGENCE) {
       });
     }
   }
-  const mom = squeezeMomentum(candles);
+  const mom = waveTrend(candles).wt2;
   for (const dv of divergenceEvents(candles, rsi, mom, d)) {
     const i = dv.idx;
     // Si un cruce ya trajo esta divergencia RSI como ⭐ (mismo pivot anterior), no se repite.
@@ -77,7 +79,7 @@ export function buildSignals(candles, p = RSI, d = DIVERGENCE) {
       signal: dv.signal, idx: i, rsi: rsi[i], previousRsi: rsi[i - 1], price: close[i],
       emas: emaContext(i), confirmedTime: candles.closeTime[i],
       divergence: { prevTime: candles.openTime[dv.prevIdx], pivotTime: candles.openTime[dv.pivotIdx] },
-      momentum: mom[i],
+      momentum: mom[i] ?? undefined,
     });
   }
   out.sort((a, b) => a.idx - b.idx);
@@ -192,7 +194,7 @@ export function signalMessage(symbol, tf, e, now) {
     lines.push('⚠️ Contra la tendencia: históricamente estos rebotes semanales siguieron cayendo.');
   }
   if (level === 'divergence') {
-    const what = type.div === 'rsi' ? 'el RSI' : 'el momentum';
+    const what = type.div === 'rsi' ? 'el RSI' : 'el momentum (WaveTrend)';
     lines.push(`Mínimo del ${fmtBar(e.divergence.pivotTime)} más bajo que el del ${fmtBar(e.divergence.prevTime)}, pero ${what} no. Sola no anticipó subas: vale si después llega un ▲.`);
   } else if (e.divergence && level !== 'strong') {
     lines.push(type.side === 'bull'
@@ -279,7 +281,7 @@ export function weeklySummary(state, symbols, now) {
   lines.push(...(highRest.length ? highRest.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
   lines.push('', '<b>Cómo leerlo</b>',
     '🔥 7–10 señal fuerte · 🟢 2–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
-    '⭐ divergencia RSI · 〽️ divergencia de momentum (sueltas: 3 alcista, 1 bajista)',
+    '⭐ divergencia RSI · 〽️ divergencia de momentum WaveTrend (sueltas: 3 alcista, 1 bajista)',
     '10 = ▲ semanal + EMA200 subiendo + ⭐ · 8 = ▲ diario + ⭐ + EMA200 subiendo',
     `Zonas: 🔵 ≤${RSI.extremeLow} · 🔴 ≥${RSI.extremeHigh} · <b>negrita</b> ≤${RSI.oversold} o ≥${RSI.overbought} · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
   return lines.join('\n');

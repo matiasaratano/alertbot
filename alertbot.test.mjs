@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rsiWilder, crossEvents, findPivots, linreg } from './indicators.mjs';
+import { rsiWilder, crossEvents, findPivots, waveTrend } from './indicators.mjs';
 import { divergenceEvents, buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence, priority, score } from './signals.mjs';
 import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
@@ -274,19 +274,26 @@ test('quiet hours: 21–09 ART', () => {
   assert.equal(at('2026-12-08T23:59:00Z'), false); // 20:59 ART
 });
 
-test('linreg matches ta.linreg at offset 0', () => {
-  assert.deepEqual(linreg([2, 4, 6], 3), [null, null, 6]);
-  assert.ok(Math.abs(linreg([1, 2, 3, 4, 10], 3)[4] - 55 / 6) < 1e-9);
+test('WaveTrend: flat start has no value, then oscillates around zero', () => {
+  const close = Array.from({ length: 80 }, (_, i) => 100 + 10 * Math.sin(i / 5));
+  const { wt1, wt2 } = waveTrend({ close, high: close.map(x => x + 1), low: close.map(x => x - 1) });
+  assert.equal(wt1[0], null);
+  assert.ok(wt2.slice(40).every(Number.isFinite));
+  assert.ok(Math.max(...wt2.slice(40)) > 30 && Math.min(...wt2.slice(40)) < -30);
 });
 test('standalone divergences: RSI and momentum, confirmed pivotLen bars after the low', () => {
   // Dos mínimos de precio (idx 6 y 16), el segundo más bajo. Oscilador más alto en el segundo.
   const low = [9, 8, 7, 6, 5, 4, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7];
   const high = low.map(x => x + 1);
-  const osc = low.map((_, i) => i === 6 ? 10 : i === 16 ? 20 : 50);
+  const osc = low.map((_, i) => i === 6 ? -80 : i === 16 ? -60 : 0);
   const ev = divergenceEvents({ high, low }, osc, osc, { pivotLen: 5, rangeMin: 5, rangeMax: 60 });
   const bull = ev.filter(e => e.signal.endsWith('_bull')).map(e => [e.signal, e.prevIdx, e.pivotIdx, e.idx]);
-  // Con el mismo oscilador para RSI y momentum aparecen las dos.
+  // Con el mismo oscilador (valles negativos) aparecen las dos.
   assert.deepEqual(bull, [['div_rsi_bull', 6, 16, 21], ['div_mom_bull', 6, 16, 21]]);
+  // Momentum: valles positivos no cuentan (regla del Oráculo); RSI sí.
+  const pos = osc.map(v => v + 100);
+  assert.deepEqual(divergenceEvents({ high, low }, pos, pos, { pivotLen: 5, rangeMin: 5, rangeMax: 60 })
+    .filter(e => e.signal.endsWith('_bull')).map(e => e.signal), ['div_rsi_bull']);
   // Sin la vela 21 todavía no se conoce.
   assert.equal(divergenceEvents({ high: high.slice(0, 21), low: low.slice(0, 21) }, osc, osc, { pivotLen: 5, rangeMin: 5, rangeMax: 60 })
     .filter(e => e.signal === 'div_rsi_bull').length, 0);
@@ -299,5 +306,5 @@ test('standalone divergence message, score and priority', () => {
   assert.equal(priority('1d', { ...e, signal: 'div_rsi_bear' }), 'summary');
   const text = signalMessage('BTCUSD', '1d', e, NOW);
   assert.match(text, /^〽️ <b>3\/10<\/b> · <b>BTCUSD<\/b> · diario · divergencia de momentum alcista/);
-  assert.match(text, /Mínimo del 14\/11 más bajo que el del 1\/11, pero el momentum no/);
+  assert.match(text, /Mínimo del 14\/11 más bajo que el del 1\/11, pero el momentum \(WaveTrend\) no/);
 });
