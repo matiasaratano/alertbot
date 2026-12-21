@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rsiWilder, crossEvents, findPivots, waveTrend } from './indicators.mjs';
-import { divergenceEvents, buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, trendSentence, priority, score } from './signals.mjs';
+import { divergenceEvents, buildSignals, pendingEvents, deliverEvents, signalMessage, groupedMessages, weeklySummary, trendSentence, priority, score } from './signals.mjs';
 import { scanMarkets, pruneState } from './scan.mjs';
 import { aggregateCryptoWeeks, fetchTwelveDataSeries, normalizeCandles } from './data-sources.mjs';
 import { latestCryptoClose, latestStockClose, stockBarTimes, stockWeekTimes } from './market-calendar.mjs';
@@ -202,6 +202,47 @@ test('scanner: sends once per close, caches RSI and sends the weekly summary onc
   const again = await scanMarkets({ ...opts, cryptoFetch: async () => assert.fail('ya revisado') });
   assert.equal(again.alertsSent + Number(again.summarySent), 0);
   assert.equal(messages.length, 2);
+});
+test('scanner groups common alerts, sends 🔥 alone and retries a failed group', async () => {
+  // Doble piso con divergencia (⭐) para NVDA; rebote común para el resto.
+  const star = [...Array.from({ length: 20 }, (_, i) => 100 + (i % 2))];
+  for (let i = 0; i < 10; i++) star.push(star.at(-1) - 3);
+  for (let i = 0; i < 9; i++) star.push(star.at(-1) + 1);
+  for (let i = 0; i < 9; i++) star.push(star.at(-1) - 1.3);
+  star.push(star.at(-1) + 6);
+  const state = { _summaryWeek: Infinity }, messages = []; let offline = true;
+  const opts = {
+    state, clock: () => NOW, persist: () => {}, cryptoSymbols: ['BTCUSD', 'ETHUSD', 'SOLUSD'], stockSymbols: [], timeframes: ['1d'],
+    cryptoFetch: async s => candles(s === 'SOLUSD' ? star : rebound()),
+    send: async m => { if (offline && m.startsWith('📋')) throw Error('offline'); messages.push(m); },
+  };
+  const first = await scanMarkets(opts);
+  assert.equal(first.healthy, false);
+  assert.deepEqual(messages.map(m => m.slice(0, 2)), ['🔥']);
+  assert.match(messages[0], /SOLUSD/);
+  assert.equal(state['_checked:BTCUSD:1d'], undefined);
+  assert.equal(state['rsi:BTCUSD:1d:rsi_buy'], undefined);
+  assert.equal(state['_checked:SOLUSD:1d'], LAST_CLOSE);
+  offline = false;
+  const second = await scanMarkets(opts);
+  assert.equal(second.healthy, true);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /^📋 <b>\d+ avisos para mirar<\/b>\n\n/);
+  assert.match(messages[1], /BTCUSD<\/a>[^]*ETHUSD<\/a>/);
+  assert.doesNotMatch(messages[1], /SOLUSD/);
+  assert.equal(state['_checked:BTCUSD:1d'], LAST_CLOSE);
+  assert.equal((await scanMarkets({ ...opts, cryptoFetch: async () => assert.fail('ya revisado') })).alertsSent, 0);
+});
+test('grouped message: sorted, short, and split below the Telegram limit', () => {
+  const item = (symbol, score, extra = {}) => ({ symbol, tf: '1d', event: { signal: 'rsi_buy', score, rsi: 31, price: 10,
+    emas: { 200: { pct: -12, rising: false } }, confirmedTime: NOW - DAY / 2, ...extra } });
+  const [one] = groupedMessages([item('KO', 3), item('MSFT', 6, { recentDivergence: { signal: 'div_mom_bull', confirmedTime: NOW } })], NOW);
+  assert.match(one.text, /<b>6\/10<\/b> 🟢 <a href="https:[^"]*symbol=MSFT&amp;interval=D">MSFT<\/a> · diario · sale de sobreventa después de 〽️ · RSI 31\.0 · \d\d\/\d\d\nTendencia bajista[^]*3\/10/);
+  const many = Array.from({ length: 60 }, (_, i) => item(`S${i}`, 3)), parts = groupedMessages(many, NOW);
+  assert.ok(parts.length > 1 && parts.every(p => p.text.length <= 4096));
+  assert.equal(new Set(parts.flatMap(p => p.items)).size, 60);
+  assert.deepEqual(groupedMessages([], NOW), []);
+  assert.match(groupedMessages([item('KO', 3)], NOW)[0].text, /^🟢 <b>3\/10<\/b> · <b>KO/);
 });
 test('scanner records bearish events for the summary without sending them', async () => {
   const state = { _summaryWeek: Infinity }, messages = [];

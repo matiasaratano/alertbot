@@ -37,6 +37,7 @@ Hay sesgo de supervivencia (los activos se eligieron hoy) y las muestras semanal
 - ⭐ **Divergencia en un cruce**: el extremo de precio de las últimas 10 velas es más bajo (o más alto) que el pivot anterior y el RSI no lo acompaña. Solo usa velas cerradas.
 - ⭐ / 〽️ **Divergencia suelta**: entre dos mínimos (o máximos) consecutivos confirmados, a 5–60 velas de distancia. RSI: pivots del precio. Momentum: pivots de la ola WaveTrend (wt2), solo entre valles negativos (o picos positivos), igual que el "Bull"/"Bear" del panel del Oráculo v12 en modo "Original v9". Se conoce 5 velas después del extremo, que es cuando llega el aviso. Si ya llegó como ⭐ en un cruce, no se repite.
 - **Formato breve**: evento, prioridad si corresponde, una frase de tendencia (distancia a la EMA200 y si sube o baja), cierre con precio y link a TradingView. 📍 marca que el precio está a menos de 3% de la EMA200. Sin historial para la EMA200 (semanal cripto) usa la EMA50.
+- **Agrupados**: los 🔥 llegan solos. El resto de una misma corrida llega en un único mensaje, ordenado por puntaje, con dos líneas por activo y el símbolo como link al gráfico. Si hay uno solo, llega con el formato completo.
 - Cada cruce se avisa una sola vez.
 
 **Resumen semanal** (lunes): avisos registrados desde el resumen anterior, ordenados por puntaje, con el RSI actual. Debajo, los otros activos con RSI ≤ 35 o ≥ 65 en diario o semanal (sin repetir los de arriba), con la distancia a la EMA200 diaria. En las zonas, 🔵/🔴 marca extremo (≤20 / ≥80) y la negrita, RSI ≤30 o ≥70.

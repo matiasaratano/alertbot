@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { buildSignals, pendingEvents, deliverEvents, signalMessage, weeklySummary, priority, score } from './signals.mjs';
+import { buildSignals, pendingEvents, deliverEvents, recordEvent, signalMessage, groupedMessages, weeklySummary, priority, score } from './signals.mjs';
 import { fetchKrakenKlines, fetchTwelveDataSeries } from './data-sources.mjs';
 import { latestStockClose, latestCryptoClose } from './market-calendar.mjs';
 import { sendTelegram } from './telegram.mjs';
@@ -40,7 +40,7 @@ export async function scanMarkets({ state, persist, send, clock = Date.now,
   cryptoSymbols = CRYPTO_SYMBOLS, stockSymbols = STOCK_SYMBOLS, timeframes = TIMEFRAMES }) {
   const errors = [], maxDelay = maxAlertDelayMs();
   let alertsSent = 0, checked = 0;
-  const targets = [];
+  const targets = [], queue = [], waiting = [];
   for (const tf of timeframes) {
     for (const symbol of cryptoSymbols) targets.push({ symbol, tf, crypto: true });
     if (stockKey) for (const symbol of stockSymbols) targets.push({ symbol, tf, crypto: false });
@@ -60,19 +60,36 @@ export async function scanMarkets({ state, persist, send, clock = Date.now,
       state[`_rsiAt:${symbol}:${tf}`] = candles.closeTime.at(-1);
       const accepted = pendingEvents(state, symbol, tf, events, clock(), maxDelay)
         .map(ev => ({ ...ev, crypto })).map(ev => ({ ...ev, priority: priority(tf, ev), score: score(tf, ev) }));
+      // Los 🔥 salen solos y enseguida; el resto se junta en un mensaje al final de la corrida.
       // Las bajistas se registran (para el resumen semanal) pero no se envían sueltas.
-      await deliverEvents(state, symbol, tf, accepted, async ev => {
+      const immediate = accepted.filter(ev => ['strong', 'summary'].includes(ev.priority));
+      const later = accepted.filter(ev => !immediate.includes(ev)).map(event => ({ symbol, tf, event }));
+      queue.push(...later);
+      await deliverEvents(state, symbol, tf, immediate, async ev => {
         if (ev.priority === 'summary') return;
         await send(signalMessage(symbol, tf, ev, clock())); alertsSent++;
       }, persist, clock());
       // Si el proveedor todavía no publicó el cierre esperado, se reintenta en la próxima corrida.
       const actual = candles.closeTime.at(-1);
       if (actual < target) throw new Error(`Proveedor atrasado: último cierre ${new Date(actual).toISOString()}, esperado ${new Date(target).toISOString()}`);
+      // Con avisos en espera, el cierre se da por revisado recién cuando salen.
+      if (later.length) { waiting.push({ checkKey, target, later }); continue; }
       state[checkKey] = target; persist(state); checked++;
     } catch (error) {
       const message = `${symbol} ${tf}: ${error.message}`;
       errors.push(message); console.error(message);
     }
+  }
+  const sent = new Set();
+  try {
+    for (const { text, items } of groupedMessages(queue, clock())) {
+      await send(text);
+      for (const item of items) { recordEvent(state, item.symbol, item.tf, item.event, clock()); sent.add(item); }
+      persist(state); alertsSent += items.length;
+    }
+  } catch (error) { errors.push(`Avisos agrupados: ${error.message}`); console.error(error.message); }
+  for (const { checkKey, target, later } of waiting) {
+    if (later.every(item => sent.has(item))) { state[checkKey] = target; persist(state); checked++; }
   }
   // Resumen una vez por semana, después del cierre semanal cripto (lunes 00:00 UTC).
   const week = latestCryptoClose('1w', clock());

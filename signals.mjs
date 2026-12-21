@@ -153,11 +153,17 @@ export function pendingEvents(state, symbol, tf, events, now, maxDelay) {
 export async function deliverEvents(state, symbol, tf, events, send, persist, now = Date.now()) {
   for (const event of events) {
     await send(event);
-    state[sentKey(symbol, tf, event.signal)] = event.confirmedTime;
-    state[`_sentAt:${symbol}:${tf}:${event.signal}`] = now;
-    if (event.score) state[`_score:${symbol}:${tf}:${event.signal}`] = event.score;
+    recordEvent(state, symbol, tf, event, now);
     persist(state);
   }
+}
+// Marca un aviso como entregado. Nunca retrocede: un aviso agrupado puede salir después
+// de uno 🔥 más nuevo del mismo tipo.
+export function recordEvent(state, symbol, tf, event, now) {
+  state[`_sentAt:${symbol}:${tf}:${event.signal}`] = now;
+  if (event.confirmedTime < lastSent(state, symbol, tf, event.signal)) return;
+  state[sentKey(symbol, tf, event.signal)] = event.confirmedTime;
+  if (event.score) state[`_score:${symbol}:${tf}:${event.signal}`] = event.score;
 }
 
 const fmtDate = (ms, withTime = true) => new Date(ms).toLocaleString('es-AR', {
@@ -203,6 +209,32 @@ export function signalMessage(symbol, tf, e, now) {
   lines.push(`Cierre ${fmtDate(e.confirmedTime, false)} · ${e.price.toFixed(2)} USD${hours >= 24 ? ` · 🕒 hace ${hours} h, revisá el gráfico actual` : ''}`);
   lines.push(chartLink(symbol, tf));
   return lines.join('\n');
+}
+
+// Avisos comunes de una corrida en un solo mensaje, de mayor a menor puntaje. Devuelve uno o
+// más mensajes con sus items: Telegram acepta hasta 4096 caracteres.
+export function groupedMessages(items, now, maxLength = 3800) {
+  const sorted = items.slice().sort((a, b) => b.event.score - a.event.score
+    || a.symbol.localeCompare(b.symbol) || a.event.confirmedTime - b.event.confirmedTime);
+  if (sorted.length === 1) {
+    const { symbol, tf, event } = sorted[0];
+    return [{ text: signalMessage(symbol, tf, event, now), items: sorted }];
+  }
+  const groups = [];
+  for (const item of sorted) {
+    const { symbol, tf, event: e } = item, type = SIGNAL_TYPES[e.signal];
+    const after = tf === '1d' && e.recentDivergence ? ` después de ${SIGNAL_TYPES[e.recentDivergence.signal].icon}` : '';
+    const hours = Math.floor((now - e.confirmedTime) / 3600000);
+    const block = [`<b>${e.score}/10</b> ${type.icon} <a href="${chartLink(symbol, tf).replace(/&/g, '&amp;')}">${symbol}</a> · ${tfLabel(tf)} · ${
+      type.short}${after} · RSI ${e.rsi.toFixed(1)} · ${fmtDate(e.confirmedTime, false)}${hours >= 24 ? ` · 🕒 hace ${hours} h` : ''}`,
+    trendSentence(e.emas)].filter(Boolean).join('\n');
+    const last = groups.at(-1);
+    if (last && last.length + block.length + 2 <= maxLength) {
+      last.blocks.push(block); last.items.push(item); last.length += block.length + 2;
+    } else groups.push({ blocks: [block], items: [item], length: 80 + block.length });
+  }
+  return groups.map((g, i) => ({ items: g.items, text: [
+    `📋 <b>${items.length} avisos para mirar</b>${groups.length > 1 ? ` (${i + 1}/${groups.length})` : ''}`, ...g.blocks].join('\n\n') }));
 }
 
 const pct = v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`;
