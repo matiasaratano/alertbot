@@ -68,3 +68,16 @@ jobs:
           done
           echo "::error::No se pudo pushear state.json después de varios intentos"
           exit 1
+
+      # Avisa a Healthchecks.io que la corrida terminó bien. Si dejan de llegar avisos
+      # (GitHub no corre, falla un proveedor, etc.), Healthchecks te escribe a vos.
+      # Sin el secret HEALTHCHECK_URL este paso no hace nada.
+      - name: Heartbeat
+        env:
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+        run: |
+          if [ -z "$HEALTHCHECK_URL" ]; then
+            echo "::notice::Sin HEALTHCHECK_URL: nadie avisa si el bot deja de correr."
+            exit 0
+          fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "$HEALTHCHECK_URL" || echo "::warning::No se pudo avisar a Healthchecks"

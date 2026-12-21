@@ -83,6 +83,13 @@ export function buildSignals(candles, p = RSI, d = DIVERGENCE) {
     });
   }
   out.sort((a, b) => a.idx - b.idx);
+  // ▲ sin ⭐: última divergencia alcista suelta conocida antes del cruce, si es reciente.
+  const bullDivs = out.filter(e => SIGNAL_TYPES[e.signal].div && SIGNAL_TYPES[e.signal].side === 'bull');
+  for (const e of out) {
+    if (e.signal !== 'rsi_buy' || e.divergence) continue;
+    const prior = bullDivs.filter(v => v.idx < e.idx && e.idx - v.idx <= d.recent).at(-1);
+    if (prior) e.recentDivergence = { signal: prior.signal, confirmedTime: prior.confirmedTime };
+  }
   return { events: out, lastRsi: rsi.at(-1), lastEmas: emaContext(close.length - 1) };
 }
 
@@ -102,37 +109,29 @@ export function divergenceAt(i, side, { high, low, rsi, pivots }, d = DIVERGENCE
   return diverges ? { idx, prevIdx: prev.idx } : undefined;
 }
 
-// Puntaje 1–10 según el estudio histórico (15 años, 28 activos). Lo que más pesa:
-// el marco (semanal > diario), la ⭐ (divergencia alcista) y la pendiente de la EMA200.
-//  10  ▲ semanal + EMA200 subiendo + ⭐
-//   9  ▲ semanal + EMA200 subiendo
-//   8  ▲ diario + ⭐ + EMA200 subiendo
-//   7  ▲ diario + ⭐ · ▲ semanal + ⭐ sin dato de EMA200 (cripto)
-//   6  ▲ semanal + ⭐ con EMA200 bajando
-//   5  ▲ semanal sin dato de EMA200 (cripto)
-//   4  ▲ diario + EMA200 subiendo
-//   3  ▲ diario + EMA200 bajando · 🔵 sobreventa extrema semanal
-//   3  ⭐/〽️ divergencia alcista suelta (RSI o momentum), sin cruce de nivel
-//   2  🔵 sobreventa extrema diaria · ▲ semanal con EMA200 bajando
-//   1  bajistas (🟠 / 🔴): solo en el resumen
+// Puntaje 1–10 según el estudio histórico (15 años, 29 activos; números en el README).
+//   8  ▲ diario + ⭐: lo único con ventaja clara y repetida
+//   6  ▲ diario sin ⭐, con una divergencia alcista suelta en las 15 velas previas (solo acciones:
+//      en cripto hubo 8 casos y dieron negativo)
+//   5  ▲ semanal + ⭐ (muy pocos casos para darle más)
+//   4  ▲ semanal · ▲ diario + EMA200 subiendo
+//   3  ▲ diario · ⭐/〽️ divergencia alcista suelta · 🔵 sobreventa extrema semanal
+//   2  🔵 sobreventa extrema diaria
+//   1  bajistas: solo en el resumen
+// Nada alcanza hoy el 9 o el 10: quedan libres hasta que algo lo justifique.
 export function score(tf, e) {
-  if (SIGNAL_TYPES[e.signal].side === 'bear') return 1;
-  // Divergencias alcistas sin cruce: en el estudio no anticiparon subas (mediana ≈ 0, ~48% positivas).
-  if (SIGNAL_TYPES[e.signal].div) return 3;
+  const type = SIGNAL_TYPES[e.signal], star = Boolean(e.divergence);
+  if (type.side === 'bear') return 1;
+  if (type.div) return 3;
   if (e.signal === 'rsi_extreme_low') return tf === '1w' ? 3 : 2;
-  const rising = e.emas?.[200]?.rising, star = Boolean(e.divergence);
-  if (tf === '1w') {
-    if (rising === true) return star ? 10 : 9;
-    if (rising === false) return star ? 6 : 2;
-    return star ? 7 : 5;
-  }
-  if (star) return rising === true ? 8 : 7;
-  return rising === true ? 4 : 3;
+  if (tf === '1w') return star ? 5 : 4;
+  if (star) return 8;
+  if (e.recentDivergence && !e.crypto) return 6;
+  return e.emas?.[200]?.rising === true ? 4 : 3;
 }
 // Cómo se entrega cada aviso.
 //   strong  7–10: aviso destacado con 🔥
 //   watch   🔵 sobreventa extrema: suele seguir cayendo; queda en observación
-//   weak    ▲ semanal con EMA200 bajando: históricamente siguió cayendo
 //   divergence  divergencia alcista suelta: recordatorio para mirar el gráfico
 //   summary bajistas: no anticiparon caídas; solo van al resumen semanal
 //   normal  el resto
@@ -140,9 +139,7 @@ export function priority(tf, e) {
   if (SIGNAL_TYPES[e.signal].side === 'bear') return 'summary';
   if (e.signal === 'rsi_extreme_low') return 'watch';
   if (SIGNAL_TYPES[e.signal].div) return 'divergence';
-  if (score(tf, e) >= 7) return 'strong';
-  if (tf === '1w' && e.emas?.[200]?.rising === false) return 'weak';
-  return 'normal';
+  return score(tf, e) >= 7 ? 'strong' : 'normal';
 }
 
 const sentKey = (symbol, tf, signal) => `rsi:${symbol}:${tf}:${signal}`;
@@ -153,10 +150,11 @@ export function pendingEvents(state, symbol, tf, events, now, maxDelay) {
     && e.confirmedTime <= now && now - e.confirmedTime <= maxDelay)
     .sort((a, b) => a.confirmedTime - b.confirmedTime);
 }
-export async function deliverEvents(state, symbol, tf, events, send, persist) {
+export async function deliverEvents(state, symbol, tf, events, send, persist, now = Date.now()) {
   for (const event of events) {
     await send(event);
     state[sentKey(symbol, tf, event.signal)] = event.confirmedTime;
+    state[`_sentAt:${symbol}:${tf}:${event.signal}`] = now;
     if (event.score) state[`_score:${symbol}:${tf}:${event.signal}`] = event.score;
     persist(state);
   }
@@ -184,14 +182,12 @@ export function signalMessage(symbol, tf, e, now) {
   const label = level === 'watch' ? `en observación · ${type.short}` : type.short;
   const lines = [`${icon} <b>${points}/10</b> · <b>${symbol}</b> · ${tfLabel(tf)} · ${label} (RSI ${e.rsi.toFixed(1)})`];
   if (level === 'strong') {
-    const reasons = [];
-    if (tf === '1w' && e.emas?.[200]?.rising === true) reasons.push('rebote semanal dentro de una tendencia alcista');
-    if (e.divergence) reasons.push('divergencia alcista (el precio hizo un mínimo más bajo, el RSI no)');
-    lines.push(`${e.divergence ? '⭐' : '🔥'} Señal fuerte: ${reasons.join(' + ') || 'salida de sobreventa'}.`);
+    lines.push('⭐ Señal fuerte: divergencia alcista (el precio hizo un mínimo más bajo, el RSI no).');
   } else if (level === 'watch') {
     lines.push('👀 Suele seguir cayendo unos días. Lo útil es esperar un ▲ con ⭐ en las próximas semanas.');
-  } else if (level === 'weak') {
-    lines.push('⚠️ Contra la tendencia: históricamente estos rebotes semanales siguieron cayendo.');
+  } else if (tf === '1d' && e.recentDivergence) {
+    const prior = SIGNAL_TYPES[e.recentDivergence.signal];
+    lines.push(`${prior.icon} Llega después de una ${prior.short} (${fmtDate(e.recentDivergence.confirmedTime, false)}).`);
   }
   if (level === 'divergence') {
     const what = type.div === 'rsi' ? 'el RSI' : 'el momentum (WaveTrend)';
@@ -230,13 +226,15 @@ export function trendSentence(emas = {}) {
   return undefined;
 }
 
-// Resumen semanal: cruces enviados en los últimos 7 días + activos en zona o cerca.
+// Resumen semanal: avisos registrados desde el resumen anterior + activos en zona o cerca.
+// Se usa cuándo se registró cada aviso y no una ventana fija de 7 días: GitHub corre a horas
+// distintas y lo que caía entre dos resúmenes se perdía (las bajistas solo salen acá).
 export function weeklySummary(state, symbols, now) {
-  const weekAgo = now - 7 * 86400000, staleAfter = 10 * 86400000;
+  const since = state._summaryAt ?? state._summaryWeek ?? now - 7 * 86400000, staleAfter = 10 * 86400000;
   const crosses = [];
   for (const symbol of symbols) for (const tf of ['1d', '1w']) for (const signal of Object.keys(SIGNAL_TYPES)) {
     const t = lastSent(state, symbol, tf, signal);
-    if (t > weekAgo) crosses.push({ symbol, tf, signal, t });
+    if (t && (state[`_sentAt:${symbol}:${tf}:${signal}`] ?? t) > since) crosses.push({ symbol, tf, signal, t });
   }
   const low = [], high = [];
   for (const symbol of symbols) {
@@ -280,9 +278,9 @@ export function weeklySummary(state, symbols, now) {
   lines.push('', `<b>${others} alta</b> (RSI ≥ ${RSI.nearHigh})`);
   lines.push(...(highRest.length ? highRest.sort((a, b) => b.max - a.max).map(r => fmtRow(r, false)) : ['Ninguno.']));
   lines.push('', '<b>Cómo leerlo</b>',
-    '🔥 7–10 señal fuerte · 🟢 2–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
+    '🔥 7 o más señal fuerte · 🟢 3–6 sale de sobreventa · 🔵 2–3 en observación · 🟠/🔴 1 bajista',
     '⭐ divergencia RSI · 〽️ divergencia de momentum WaveTrend (sueltas: 3 alcista, 1 bajista)',
-    '10 = ▲ semanal + EMA200 subiendo + ⭐ · 8 = ▲ diario + ⭐ + EMA200 subiendo',
+    '8 = ▲ diario + ⭐ · 6 = ▲ diario de una acción después de una divergencia suelta',
     `Zonas: 🔵 ≤${RSI.extremeLow} · 🔴 ≥${RSI.extremeHigh} · <b>negrita</b> ≤${RSI.oversold} o ≥${RSI.overbought} · 📍 a menos de ${EMA_NEAR_PCT}% de la EMA200`);
   return lines.join('\n');
 }

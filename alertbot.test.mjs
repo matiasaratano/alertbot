@@ -74,7 +74,7 @@ test('bullish RSI divergence is attached to the oversold exit', () => {
   const div = events.at(-1).divergence, t = candles(c).openTime;
   assert.deepEqual([div.prevTime, div.pivotTime], [t[29], t[47]]);
   const strong = signalMessage('NVDA', '1d', events.at(-1), NOW);
-  assert.match(strong, /^🔥 <b>7\/10<\/b> · <b>NVDA<\/b> · diario · sale de sobreventa/);
+  assert.match(strong, /^🔥 <b>8\/10<\/b> · <b>NVDA<\/b> · diario · sale de sobreventa/);
   assert.match(strong, /⭐ Señal fuerte: divergencia alcista/);
 });
 
@@ -100,30 +100,41 @@ test('message: Spanish labels, chart link and recovered notice', () => {
   assert.doesNotMatch(signalMessage('BTCUSD', '1w', { ...e, confirmedTime: NOW }, NOW), /🕒/);
 });
 
-test('priority follows the historical study', () => {
+test('priority and score follow the historical study', () => {
   const up = { 200: { pct: 5, rising: true } }, down = { 200: { pct: -5, rising: false } };
-  assert.equal(priority('1w', { signal: 'rsi_buy', emas: up }), 'strong');
-  assert.equal(priority('1w', { signal: 'rsi_buy', emas: down }), 'weak');
-  assert.equal(priority('1w', { signal: 'rsi_buy', emas: {} }), 'normal');
-  assert.equal(priority('1d', { signal: 'rsi_buy', emas: up }), 'normal');
-  const star = { divergence: {} };
+  const star = { divergence: {} }, recentDivergence = { signal: 'div_mom_bull', confirmedTime: NOW - 3 * DAY };
+  const s = (tf, signal, emas, extra = {}) => score(tf, { signal, emas, ...extra });
   assert.deepEqual([
-    score('1w', { signal: 'rsi_buy', emas: up, ...star }), score('1w', { signal: 'rsi_buy', emas: up }),
-    score('1d', { signal: 'rsi_buy', emas: up, ...star }), score('1d', { signal: 'rsi_buy', emas: down, ...star }),
-    score('1w', { signal: 'rsi_buy', emas: down, ...star }), score('1w', { signal: 'rsi_buy', emas: {} }),
-    score('1d', { signal: 'rsi_buy', emas: up }), score('1d', { signal: 'rsi_buy', emas: down }),
-    score('1d', { signal: 'rsi_extreme_low', emas: up }), score('1w', { signal: 'rsi_buy', emas: down }),
-    score('1d', { signal: 'rsi_sell', emas: up }),
-  ], [10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1]);
-  assert.equal(priority('1d', { signal: 'rsi_buy', emas: down, divergence: {} }), 'strong');
-  assert.equal(priority('1d', { signal: 'rsi_extreme_low', emas: up, divergence: {} }), 'watch');
-  assert.equal(priority('1w', { signal: 'rsi_sell', emas: up }), 'summary');
-  assert.equal(priority('1d', { signal: 'rsi_extreme_high', emas: up }), 'summary');
-  const weak = signalMessage('INTC', '1w', { signal: 'rsi_buy', rsi: 31, price: 20, emas: down, confirmedTime: NOW }, NOW);
-  assert.match(weak, /⚠️ Contra la tendencia/);
-  const strongW = signalMessage('META', '1w', { signal: 'rsi_buy', rsi: 31, price: 20, emas: up, confirmedTime: NOW }, NOW);
-  assert.match(strongW, /^🔥 <b>9\/10<\/b> · <b>META<\/b> · semanal/);
-  assert.match(strongW, /Señal fuerte: rebote semanal dentro de una tendencia alcista/);
+    s('1d', 'rsi_buy', up, star), s('1d', 'rsi_buy', down, star), s('1d', 'rsi_buy', down, { recentDivergence }),
+    s('1w', 'rsi_buy', up, star), s('1w', 'rsi_buy', up), s('1w', 'rsi_buy', down), s('1w', 'rsi_buy', {}),
+    s('1d', 'rsi_buy', up), s('1d', 'rsi_buy', down), s('1w', 'rsi_extreme_low', up),
+    s('1d', 'rsi_extreme_low', up), s('1d', 'rsi_sell', up),
+  ], [8, 8, 6, 5, 4, 4, 4, 4, 3, 3, 2, 1]);
+  assert.equal(s('1d', 'rsi_buy', down, { recentDivergence, crypto: true }), 3);
+  const p = (tf, signal, extra = {}) => priority(tf, { signal, emas: up, ...extra });
+  assert.equal(p('1d', 'rsi_buy', star), 'strong');
+  assert.equal(p('1w', 'rsi_buy'), 'normal');
+  assert.equal(p('1d', 'rsi_extreme_low', star), 'watch');
+  assert.equal(p('1w', 'rsi_sell'), 'summary');
+  assert.equal(p('1d', 'rsi_extreme_high'), 'summary');
+  const base = { signal: 'rsi_buy', rsi: 31, price: 20, emas: down, confirmedTime: NOW };
+  assert.doesNotMatch(signalMessage('INTC', '1w', base, NOW), /siguieron cayendo|⚠️/);
+  assert.match(signalMessage('INTC', '1d', { ...base, recentDivergence }, NOW),
+    /^🟢 <b>6\/10<\/b>[^]*〽️ Llega después de una divergencia de momentum alcista \(\d\d\/\d\d\)\./);
+});
+test('oversold exit remembers a recent standalone divergence, without looking ahead', () => {
+  let seed = 11, x = 100; const c = [];
+  for (let i = 0; i < 3000; i++) { seed = seed * 16807 % 2147483647; x *= 1 + (seed / 2147483647 - 0.5) * 0.06; c.push(x); }
+  const series = candles(c), { events } = buildSignals(series);
+  const buys = events.filter(e => e.signal === 'rsi_buy');
+  const linked = buys.filter(e => e.recentDivergence);
+  assert.ok(linked.length > 0 && linked.length < buys.length);
+  for (const e of linked) {
+    const age = e.confirmedTime - e.recentDivergence.confirmedTime;
+    assert.ok(!e.divergence && age > 0 && age <= 15 * DAY);
+  }
+  const e = linked[0], cut = Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v.slice(0, e.idx + 1)]));
+  assert.deepEqual(buildSignals(cut).events.find(v => v.signal === 'rsi_buy' && v.idx === e.idx).recentDivergence, e.recentDivergence);
 });
 
 test('EMA context distinguishes a pullback in an uptrend from a reclaim in a downtrend', () => {
@@ -159,6 +170,18 @@ test('weekly summary lists recent alerts and zones, skipping stale values', () =
   assert.doesNotMatch(text, /KO ·|TSLA/);
 });
 
+test('weekly summary covers everything since the previous one, even if it runs late', () => {
+  const prev = Date.parse('2026-12-14T04:33:00Z'), now = Date.parse('2026-12-21T21:45:00Z');
+  const close = Date.parse('2026-12-14T21:00:00Z'), key = 'AAPL:1d:rsi_sell';
+  const listed = s => /AAPL · 1d · sale de sobrecompra/.test(weeklySummary(s, ['AAPL'], now));
+  assert.equal(listed({ [`rsi:${key}`]: close, [`_sentAt:${key}`]: close + 3600000, _summaryAt: prev }), true);
+  // Cierre anterior al resumen previo, pero registrado después (proveedor atrasado).
+  assert.equal(listed({ [`rsi:${key}`]: prev - DAY, [`_sentAt:${key}`]: prev + DAY, _summaryAt: prev }), true);
+  assert.equal(listed({ [`rsi:${key}`]: prev - DAY, [`_sentAt:${key}`]: prev - 3600000, _summaryAt: prev }), false);
+  // Estado viejo, sin _sentAt ni _summaryAt: desde el cierre semanal del resumen previo.
+  assert.equal(listed({ [`rsi:${key}`]: close, _summaryWeek: Date.parse('2026-12-14T00:00:00Z') }), true);
+});
+
 test('scanner: sends once per close, caches RSI and sends the weekly summary once', async () => {
   const state = {}, messages = [], calls = [];
   const opts = {
@@ -173,6 +196,9 @@ test('scanner: sends once per close, caches RSI and sends the weekly summary onc
   assert.equal(result.summarySent, true);
   assert.match(messages[1], /Resumen semanal/);
   assert.ok(Number.isFinite(state['_rsi:BTCUSD:1d']));
+  assert.equal(state._summaryAt, NOW);
+  assert.equal(state['_sentAt:BTCUSD:1d:rsi_buy'], NOW);
+  assert.deepEqual(pruneState(state), state);
   const again = await scanMarkets({ ...opts, cryptoFetch: async () => assert.fail('ya revisado') });
   assert.equal(again.alertsSent + Number(again.summarySent), 0);
   assert.equal(messages.length, 2);

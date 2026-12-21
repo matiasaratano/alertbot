@@ -16,7 +16,8 @@ export const RSI = {
   nearLow: 35, nearHigh: 65, // "cerca de zona" en el resumen semanal
 };
 // Divergencia RSI: extremo de las últimas `lookback` velas contra el pivot de precio anterior.
-export const DIVERGENCE = { pivotLen: 5, rangeMin: 5, rangeMax: 60, lookback: 10 };
+export const DIVERGENCE = { pivotLen: 5, rangeMin: 5, rangeMax: 60, lookback: 10, recent: 15 };
+// `recent`: un ▲ sin ⭐ suma puntaje si hubo una divergencia alcista suelta en esas velas previas.
 // Medias de contexto. Se informa la distancia del precio y si la EMA200 sube o baja
 // (comparada con 20 velas atrás). "Cerca" = a menos de EMA_NEAR_PCT %.
 export const EMA_LENGTHS = [50, 200];

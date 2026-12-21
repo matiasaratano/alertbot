@@ -8,7 +8,7 @@ import { CRYPTO_SYMBOLS, STOCK_SYMBOLS, TIMEFRAMES, RSI, HISTORY, maxAlertDelayM
 
 const STATE_FILE = new URL('./state.json', import.meta.url);
 // Claves vigentes. El resto (versiones anteriores, 4h, activos quitados) se descarta al cargar.
-const CURRENT_KEY = /^(rsi|_rsi|_rsiAt|_ema200|_score|_checked):[A-Z.]+:(1d|1w)(:|$)|^_summaryWeek$/;
+const CURRENT_KEY = /^(rsi|_rsi|_rsiAt|_ema200|_score|_sentAt|_checked):[A-Z.]+:(1d|1w)(:|$)|^_summary(Week|At)$/;
 
 export function pruneState(raw) {
   const state = {};
@@ -59,12 +59,12 @@ export async function scanMarkets({ state, persist, send, clock = Date.now,
       state[`_rsi:${symbol}:${tf}`] = Number(lastRsi.toFixed(2));
       state[`_rsiAt:${symbol}:${tf}`] = candles.closeTime.at(-1);
       const accepted = pendingEvents(state, symbol, tf, events, clock(), maxDelay)
-        .map(ev => ({ ...ev, priority: priority(tf, ev), score: score(tf, ev) }));
+        .map(ev => ({ ...ev, crypto })).map(ev => ({ ...ev, priority: priority(tf, ev), score: score(tf, ev) }));
       // Las bajistas se registran (para el resumen semanal) pero no se envían sueltas.
       await deliverEvents(state, symbol, tf, accepted, async ev => {
         if (ev.priority === 'summary') return;
         await send(signalMessage(symbol, tf, ev, clock())); alertsSent++;
-      }, persist);
+      }, persist, clock());
       // Si el proveedor todavía no publicó el cierre esperado, se reintenta en la próxima corrida.
       const actual = candles.closeTime.at(-1);
       if (actual < target) throw new Error(`Proveedor atrasado: último cierre ${new Date(actual).toISOString()}, esperado ${new Date(target).toISOString()}`);
@@ -80,7 +80,7 @@ export async function scanMarkets({ state, persist, send, clock = Date.now,
   if ((state._summaryWeek ?? 0) < week) {
     try {
       await send(weeklySummary(state, [...cryptoSymbols, ...(stockKey ? stockSymbols : [])], clock()));
-      state._summaryWeek = week; persist(state); summarySent = true;
+      state._summaryWeek = week; state._summaryAt = clock(); persist(state); summarySent = true;
     } catch (error) { errors.push(`Resumen semanal: ${error.message}`); console.error(error.message); }
   }
   return { alertsSent, checked, summarySent, healthy: errors.length === 0, errors };
